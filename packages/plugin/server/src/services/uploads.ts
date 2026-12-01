@@ -4,7 +4,7 @@ import type { Readable } from 'node:stream';
 import type { Core } from '@strapi/strapi';
 
 import { getConfig } from '../config';
-import { ASSET_UID, UPLOAD_SESSION_UID } from '../constants';
+import { ASSET_UID, PLUGIN_ID, UPLOAD_SESSION_UID } from '../constants';
 import { createStore } from '../core/upload-store';
 import { checkWorkDir as defaultCheckWorkDir } from '../core/workdir';
 import { badRequest, conflict, notFound, payloadTooLarge } from '../errors';
@@ -60,8 +60,32 @@ const uploads = ({ strapi, checkWorkDir = defaultCheckWorkDir }: Dependencies) =
     return session;
   };
 
-  /** What follows the last part: probe, store and enqueue (spec 10.3). Nothing yet. */
-  const afterAssembled = (_session: UploadSession): void => {};
+  /** What follows the last part: probe, store and enqueue (spec 10.3), in the background. */
+  const afterAssembled = (id: number): void => {
+    const finalise = async () => strapi.plugin(PLUGIN_ID).service('assets').finaliseMaster(id);
+    finalise().catch((error: Error) => {
+      strapi.log.error(`[${PLUGIN_ID}] upload ${id} could not be finalised: ${error.message}`);
+    });
+  };
+
+  /** The conflict of an action that the state of the session does not allow. */
+  const refused = async (id: number) => conflict(`upload is ${(await findSession(id)).status}`);
+
+  /**
+   * Moves a session out of one of the `from` states, or refuses. `updateMany` is one statement, so
+   * of two parallel calls only one succeeds; `update` would read the row and then write it.
+   */
+  const claim = async (
+    id: number,
+    from: UploadSession['status'][],
+    status: UploadSession['status']
+  ) => {
+    const { count } = await sessions().updateMany({
+      where: { id, status: { $in: from } },
+      data: { status },
+    });
+    if (count !== 1) throw await refused(id);
+  };
 
   return {
     async open({ assetId, filename, bytes, mime, user }: OpenInput) {
@@ -161,21 +185,25 @@ const uploads = ({ strapi, checkWorkDir = defaultCheckWorkDir }: Dependencies) =
     },
 
     async complete(id: number) {
-      const session = await findSession(id);
+      const { status } = await findSession(id);
+      if (status !== 'open') throw await refused(id);
       const missingParts = await store().missing(String(id));
       if (missingParts.length > 0) throw conflict('missing parts', { missingParts });
 
-      await sessions().update({ where: { id }, data: { status: 'assembled' } });
-      afterAssembled({ ...session, status: 'assembled' });
+      await claim(id, ['open'], 'assembled');
+      afterAssembled(id);
       return { status: 'assembled' as const };
     },
 
     async abort(id: number) {
       const session = await findSession(id);
-      await store().remove(String(id));
-      await sessions().update({ where: { id }, data: { status: 'aborted' } });
+      const target = store();
+      // The claim comes first: a session that is being stored keeps its file.
+      await claim(id, ['open', 'assembled'], 'aborted');
+      await target.remove(String(id));
+      // An asset that has a master does not become a draft again.
       await assets().update({
-        where: { id: session.assetId, status: 'uploading' },
+        where: { id: session.assetId, status: 'uploading', sourceFileId: null },
         data: { status: 'draft' },
       });
     },

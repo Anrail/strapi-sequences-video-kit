@@ -67,6 +67,8 @@ export const createStore = (dir: string) => {
       if (!isPositiveInteger(bytes)) throw badRequest('bytes must be a positive integer');
       if (!isPositiveInteger(partBytes)) throw badRequest('partBytes must be a positive integer');
 
+      // A row id can be used again: the markers of an earlier entry must not count.
+      await promises.rm(entry(id), { recursive: true, force: true });
       await promises.mkdir(partsDir(id), { recursive: true });
       const data = await promises.open(dataPath(id), 'w');
       try {

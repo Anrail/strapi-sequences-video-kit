@@ -1,12 +1,16 @@
 import { vi } from 'vitest';
 
 import config, { type PluginConfig } from '../../server/src/config';
-import { CONFIG_UID } from '../../server/src/constants';
+import { ASSET_UID, CONFIG_UID, JOB_UID, UPLOAD_SESSION_UID } from '../../server/src/constants';
+
+const FILE_UID = 'plugin::upload.file';
+const FOLDER_UID = 'plugin::upload.folder';
 
 export interface FakeOptions {
   pluginConfig?: Partial<PluginConfig>;
   /** The config of the upload plugin. */
   upload?: { sizeLimit?: number; provider?: string };
+  serverUrl?: string;
 }
 
 export type Row = Record<string, any>;
@@ -22,35 +26,67 @@ const makeQuery = () => ({
   deleteMany: vi.fn(),
 });
 
-/** Equality and `$in`, which is all the plugin's `where` clauses use so far. */
-const matches = (row: Row, where: Row) =>
-  Object.entries(where).every(([key, value]) =>
-    value?.$in ? value.$in.includes(row[key]) : row[key] === value
-  );
+/** Equality, `null` and `$in`, which is all the plugin's `where` clauses use so far. */
+const matches = (row: Row, where: Row = {}) =>
+  Object.entries(where).every(([key, value]) => {
+    if (value === null) return row[key] === null || row[key] === undefined;
+    return value?.$in ? value.$in.includes(row[key]) : row[key] === value;
+  });
 
-/** Backs `findOne`, `create`, `update` and `delete` of a query with the returned rows. */
+type Order = Record<string, 'asc' | 'desc'>;
+
+const sort = (rows: Row[], orderBy: Order | Order[] = []) => {
+  const keys = [orderBy].flat().flatMap((order) => Object.entries(order));
+  return [...rows].sort((a, b) => {
+    for (const [key, direction] of keys) {
+      if (a[key] === b[key]) continue;
+      return (a[key] > b[key] ? 1 : -1) * (direction === 'desc' ? -1 : 1);
+    }
+    return 0;
+  });
+};
+
+/** Backs the methods of a query with the returned rows. */
 export const useRows = (stubs: ReturnType<typeof makeQuery>, initial: Row[] = []) => {
   const rows: Row[] = initial.map((row) => ({ ...row }));
-  let lastId = Math.max(0, ...rows.map((row) => row.id));
-  const find = (where: Row) => rows.find((row) => matches(row, where));
+  let lastId = 0;
+  const select = (where?: Row) => rows.filter((row) => matches(row, where));
   const copy = (row: Row | undefined) => (row ? { ...row } : null);
+  const drop = (row: Row) => rows.splice(rows.indexOf(row), 1);
 
-  stubs.findOne.mockImplementation(async ({ where }) => copy(find(where)));
+  stubs.findOne.mockImplementation(async ({ where }) => copy(select(where)[0]));
+  stubs.findMany.mockImplementation(async ({ where, orderBy, limit, offset = 0 } = {}) =>
+    sort(select(where), orderBy)
+      .slice(offset, limit === undefined ? undefined : offset + limit)
+      .map((row) => ({ ...row }))
+  );
+  stubs.count.mockImplementation(async ({ where } = {}) => select(where).length);
   stubs.create.mockImplementation(async ({ data }) => {
-    lastId += 1;
+    // Also counts the rows a test has pushed itself.
+    lastId = Math.max(lastId, ...rows.map((row) => row.id)) + 1;
     const row = { ...data, id: lastId };
     rows.push(row);
     return copy(row);
   });
   stubs.update.mockImplementation(async ({ where, data }) => {
-    const row = find(where);
+    const row = select(where)[0];
     if (row) Object.assign(row, data);
     return copy(row);
   });
+  stubs.updateMany.mockImplementation(async ({ where, data }) => {
+    const found = select(where);
+    for (const row of found) Object.assign(row, data);
+    return { count: found.length };
+  });
   stubs.delete.mockImplementation(async ({ where }) => {
-    const row = find(where);
-    if (row) rows.splice(rows.indexOf(row), 1);
+    const row = select(where)[0];
+    if (row) drop(row);
     return copy(row);
+  });
+  stubs.deleteMany.mockImplementation(async ({ where }) => {
+    const found = select(where);
+    found.forEach(drop);
+    return { count: found.length };
   });
 
   return rows;
@@ -59,6 +95,7 @@ export const useRows = (stubs: ReturnType<typeof makeQuery>, initial: Row[] = []
 /**
  * A fake strapi covering what the plugin touches; later tasks add to it. `services` holds the
  * plugin services a test registers; `db.query(uid)` returns the same stubs for the same uid.
+ * The rows of the plugin's types and of the upload plugin's files and folders are in `tables`.
  */
 export const makeStrapi = (options: FakeOptions = {}) => {
   const services: Record<string, unknown> = {};
@@ -71,12 +108,48 @@ export const makeStrapi = (options: FakeOptions = {}) => {
   const configValues: Record<string, unknown> = {
     [CONFIG_UID]: { ...config.default, ...options.pluginConfig },
     'plugin::upload': options.upload,
+    'server.url': options.serverUrl,
   };
 
   const query = (uid: string) => {
     const stubs = queries.get(uid) ?? makeQuery();
     queries.set(uid, stubs);
     return stubs;
+  };
+
+  const tables = {
+    assets: useRows(query(ASSET_UID)),
+    jobs: useRows(query(JOB_UID)),
+    sessions: useRows(query(UPLOAD_SESSION_UID)),
+    files: useRows(query(FILE_UID)),
+    folders: useRows(query(FOLDER_UID)),
+  };
+
+  /** The services of the upload plugin. */
+  const media = {
+    upload: {
+      upload: vi.fn(async ({ data, files }: { data: Row; files: Row }): Promise<Row[]> => {
+        const { name, folder } = data.fileInfo;
+        const file = await query(FILE_UID).create({
+          data: {
+            name,
+            folder,
+            url: `/uploads/${name}`,
+            mime: files.mimetype,
+            size: files.size / 1000,
+          },
+        });
+        return [file];
+      }),
+    },
+    folder: {
+      create: vi.fn(async ({ name, parent }: Row, _options?: Row): Promise<Row> =>
+        query(FOLDER_UID).create({ data: { name, parent: parent ?? null } })
+      ),
+      deleteByIds: vi.fn(async (ids: number[]) => {
+        await query(FOLDER_UID).deleteMany({ where: { id: { $in: ids } } });
+      }),
+    },
   };
 
   const strapi = {
@@ -86,9 +159,12 @@ export const makeStrapi = (options: FakeOptions = {}) => {
       if (uid === 'admin::permission') return permission;
       throw new Error(`unexpected service ${uid}`);
     }),
-    plugin: vi.fn((_id: string) => ({ service: (name: string) => services[name] })),
+    plugin: vi.fn((id: string) => ({
+      service: (name: string) =>
+        id === 'upload' ? media[name as keyof typeof media] : services[name],
+    })),
     db: { query: vi.fn(query) },
   } as any;
 
-  return { strapi, services, permission, query };
+  return { strapi, services, permission, query, tables, media };
 };
