@@ -244,6 +244,20 @@ describe('encode prune', () => {
     expect(context.tables.jobs).toEqual([]);
   });
 
+  it('asks for a frontend purge when it removed variants, and only then', async () => {
+    const context = setup();
+    await context.service.encode(1, { mode: 'prune' });
+    expect(context.strapi.eventHub.emit).not.toHaveBeenCalled();
+
+    presetOf(context.settings, '1280').enabled = false;
+    await context.service.encode(1, { mode: 'prune' });
+    expect(context.strapi.eventHub.emit).toHaveBeenCalledWith('cloudflare-purge.content-changed', {
+      source: 'sequences-video-kit',
+      reason: 'sequence.prune',
+      slug: 's1',
+    });
+  });
+
   it('does not mark the asset broken for the files it deletes', async () => {
     const context = setup();
     presetOf(context.settings, '1280').enabled = false;

@@ -168,6 +168,7 @@ export const makeStrapi = (options: FakeOptions = {}) => {
         id === 'upload' ? media[name as keyof typeof media] : services[name],
     })),
     db: { query: vi.fn(query) },
+    eventHub: { emit: vi.fn(async (_name: string, _payload?: unknown) => undefined) },
   } as any;
 
   return { strapi, services, permission, query, tables, media };

@@ -571,6 +571,25 @@ describe('the end of a job', () => {
     expect(asset(1)).toMatchObject({ status: 'ready', error: null });
   });
 
+  it('asks for a frontend purge when a job switched what the site serves', async () => {
+    const { runner, addJob, spawned, reaches, strapi } = setup();
+    addJob(1, {}, { slug: 'about' });
+    runner.start();
+    const child = await spawned();
+
+    await writeBundle(1);
+    child.exit(0);
+    await reaches(1, 'done');
+
+    await vi.waitFor(() =>
+      expect(strapi.eventHub.emit).toHaveBeenCalledWith('cloudflare-purge.content-changed', {
+        source: 'sequences-video-kit',
+        reason: 'sequence.publish',
+        slug: 'about',
+      })
+    );
+  });
+
   it('finishes as partial when an output of the bundle failed', async () => {
     const { runner, addJob, spawned, job, asset, reaches } = setup();
     addJob(1);
@@ -631,6 +650,20 @@ describe('the end of a job', () => {
 
     expect(job(1).error).toBe('poster: bucket unreachable');
     expect(asset(1)).toMatchObject({ status: 'failed', error: 'poster: bucket unreachable' });
+  });
+
+  it('asks for no purge when nothing was published', async () => {
+    const { runner, addJob, spawned, publish, reaches, strapi } = setup();
+    addJob(1, {}, { slug: 'about' });
+    publish.mockResolvedValueOnce({ published: [], failed: [{ id: 'poster', error: 'down' }] });
+    runner.start();
+    const child = await spawned();
+
+    await writeBundle(1);
+    child.exit(0);
+    await reaches(1, 'failed');
+
+    expect(strapi.eventHub.emit).not.toHaveBeenCalled();
   });
 
   it('retries when the publisher throws', async () => {

@@ -239,6 +239,17 @@ and canvas width. Its `removeStaleChunks()` must keep an index of chunk URLs per
 and variant id) instead of clearing the chunk directory, because with the local provider all files
 share `/uploads/` and each scene would wipe the others.
 
+### Frontend cache
+
+A frontend that caches this response must drop it when the sequence changes: a re-encode switches
+the manifests at once, a replaced poster and fallback are deleted at once, and a retired revision
+is deleted after `retiredTtlHours`. The plugin emits `cloudflare-purge.content-changed`
+(`{ source: 'sequences-video-kit', reason, slug }`) on the event hub when a job publishes, an
+asset is deleted, obsolete variants are pruned or the title changes. With
+[`strapi-cloudflare-purge`](https://www.npmjs.com/package/strapi-cloudflare-purge) 0.2.0 or later
+installed this purges the frontend cache (then Cloudflare); without it nothing listens, so keep
+the frontend's cache of this route shorter than `retiredTtlHours`.
+
 ## Processor CLI
 
 The plugin runs `svk` for you. It also works alone (`pnpm add -g sequences-video-kit-processor`).

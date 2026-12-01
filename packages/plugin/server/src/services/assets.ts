@@ -15,6 +15,7 @@ import {
 } from '../constants';
 import { asset as assetType } from '../content-types/asset';
 import { processorEnv, runProcessor, type ExecFile } from '../core/exec';
+import { requestPurge } from '../core/purge-request';
 import type { Settings } from '../core/settings';
 import { diffVariants } from '../core/signature';
 import { isValidSlug, slugify, uniqueSlug } from '../core/slug';
@@ -549,6 +550,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     } finally {
       pruning.delete(asset.id);
     }
+    await requestPurge(strapi, 'sequence.prune', asset.slug);
     return obsolete;
   };
 
@@ -832,7 +834,12 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         }),
         ...(input.overrides !== undefined && { overrides: checkOverrides(input.overrides) }),
       };
-      return (await rows().update({ where: { id: asset.id }, data })) as AssetRow;
+      const updated = (await rows().update({ where: { id: asset.id }, data })) as AssetRow;
+      // The title is part of what the content API returns.
+      if (data.title !== undefined && data.title !== asset.title) {
+        await requestPurge(strapi, 'sequence.update', asset.slug);
+      }
+      return updated;
     },
 
     /** Spec 9.4: the folder with its files, then the rows and the working files. */
@@ -870,6 +877,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       } finally {
         deleting.delete(asset.id);
       }
+      await requestPurge(strapi, 'sequence.delete', asset.slug);
     },
   };
 };

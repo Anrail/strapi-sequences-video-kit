@@ -17,6 +17,7 @@ import { ASSET_UID, JOB_UID, PLUGIN_ID, UPLOAD_SESSION_UID } from '../constants'
 import { processorEnv } from '../core/exec';
 import { ACTIVE, FINAL, transition, type LeaseEvent } from '../core/lease';
 import { createLineSplitter, parseEvent } from '../core/ndjson';
+import { requestPurge } from '../core/purge-request';
 import { buildJobSpec, type Variant } from '../core/spec';
 import { createStore } from '../core/upload-store';
 import { conflict, notFound } from '../errors';
@@ -186,6 +187,10 @@ const runner = ({ strapi, spawn = nodeSpawn as Spawn, now = Date.now }: Dependen
         where: { id: asset.id },
         data: { status, error: status === 'failed' ? (job.error ?? null) : null },
       });
+      // done or partial: at least one output switched, so the content API answers differently.
+      if (job.status === 'done' || job.status === 'partial') {
+        await requestPurge(strapi, 'sequence.publish', asset.slug);
+      }
     }
     await removeJobDir(job.id);
   };

@@ -621,6 +621,21 @@ describe('update', () => {
     });
   });
 
+  it('asks for a frontend purge when the title changes, not for other fields', async () => {
+    const { service, tables, strapi } = setup();
+    seed(tables);
+
+    await service.update(1, { presetIds: ['720'] });
+    expect(strapi.eventHub.emit).not.toHaveBeenCalled();
+
+    await service.update(1, { title: 'New' });
+    expect(strapi.eventHub.emit).toHaveBeenCalledWith('cloudflare-purge.content-changed', {
+      source: 'sequences-video-kit',
+      reason: 'sequence.update',
+      slug: tables.assets[0].slug,
+    });
+  });
+
   it('keeps what is not sent', async () => {
     const { service, tables } = setup();
     seed(tables);
@@ -713,6 +728,27 @@ describe('remove', () => {
       );
     }
   );
+
+  it('asks for a frontend purge after the delete', async () => {
+    const { service, strapi, asset } = await prepare();
+
+    await service.remove(asset.id);
+
+    expect(strapi.eventHub.emit).toHaveBeenCalledWith('cloudflare-purge.content-changed', {
+      source: 'sequences-video-kit',
+      reason: 'sequence.delete',
+      slug: asset.slug,
+    });
+  });
+
+  it('deletes even when the purge request fails', async () => {
+    const { service, strapi, tables, asset } = await prepare();
+    strapi.eventHub.emit.mockRejectedValueOnce(new Error('listener broke'));
+
+    await expect(service.remove(asset.id)).resolves.toBeUndefined();
+    expect(tables.assets.some(({ id }) => id === asset.id)).toBe(false);
+    expect(strapi.log.error).toHaveBeenCalledWith(expect.stringContaining('listener broke'));
+  });
 
   it('clears the mark and keeps the rows when the folder cannot be deleted', async () => {
     const { service, tables, media, asset } = await prepare();
