@@ -12,7 +12,7 @@ import { ToneBadge } from './ToneBadge';
 const PLAIN_OUTPUTS = ['poster', 'fallback'];
 
 export const AssetCard = ({ asset }: { asset: AssetRow }) => {
-  const { formatMessage } = useIntl();
+  const { formatMessage, formatNumber } = useIntl();
   const t = (id: string, values?: Record<string, string | number>) =>
     formatMessage({ id: getTranslation(id) }, values);
 
@@ -21,8 +21,11 @@ export const AssetCard = ({ asset }: { asset: AssetRow }) => {
   const percent = Math.round(job?.progress?.percent ?? 0);
   const failed = status === 'failed' || status === 'broken';
   /** What is known of the master and its variants; nothing for an asset without either. */
+  const decimal = (value: number) => formatNumber(value, { maximumFractionDigits: 1 });
   const facts = [
     ...(asset.width && asset.height ? [formatDimensions(asset.width, asset.height)] : []),
+    ...(asset.fps ? [t('card.fps', { fps: decimal(asset.fps) })] : []),
+    ...(asset.duration ? [t('card.seconds', { seconds: decimal(asset.duration) })] : []),
     ...(asset.frames === null ? [] : [t('card.frames', { count: asset.frames })]),
     ...(asset.bytes > 0 ? [formatBytes(asset.bytes)] : []),
   ];

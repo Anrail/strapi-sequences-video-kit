@@ -750,6 +750,8 @@ const assets = ({ strapi, execFile }: Dependencies) => {
           posterUrl: urlOf(asset.posterFileId),
           width: asset.probe?.width ?? null,
           height: asset.probe?.height ?? null,
+          fps: fps ?? null,
+          duration: duration ?? null,
           frames: duration && fps ? Math.round(duration * fps) : null,
           bytes: live.reduce((sum, variant) => sum + (variant.bytes ?? 0), 0),
           variantIds: live.map((variant) => variant.outputId),
@@ -768,7 +770,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     async get(id: number, origin = '') {
       const asset = await findAsset(id);
       const variants = asset.variants ?? [];
-      const [current, latest, urlOf] = await Promise.all([
+      const [current, latest, urlOf, master] = await Promise.all([
         settings(),
         jobs().findMany({
           where: { assetId: asset.id },
@@ -781,6 +783,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
           asset.sourceFileId,
           ...variants.map((variant) => variant.entryFileId),
         ]),
+        masterFile(asset) as Promise<FileRow | null>,
       ]);
       const withUrls = variants.map((variant) => ({
         ...variant,
@@ -816,6 +819,8 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         posterUrl: urlOf(asset.posterFileId),
         fallbackUrl: urlOf(asset.fallbackFileId),
         sourceUrl,
+        // For display only: files.size is in kB rounded to 0.01, not an exact byte count.
+        sourceSize: master?.size ? Math.round(master.size * 1000) : null,
         // A lease is the credential of a worker and never leaves the server.
         jobs: latest.map(({ lease: _lease, ...job }) =>
           job.mode === 'local-cli' && ACTIVE_JOB_STATUSES.includes(job.status)

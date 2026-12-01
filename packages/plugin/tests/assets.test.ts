@@ -69,7 +69,7 @@ const seed = (tables: ReturnType<typeof setup>['tables']) => {
     return signatureOf(output, base.common);
   };
   tables.files.push(
-    { id: 10, url: '/uploads/master.mov' },
+    { id: 10, url: '/uploads/master.mov', size: 6223.13 },
     { id: 11, url: '/uploads/poster.jpg' },
     { id: 12, url: '/uploads/fallback.mp4' },
     { id: 13, url: '/uploads/manifest_720.json' },
@@ -396,6 +396,8 @@ describe('list', () => {
         posterUrl: '/uploads/poster.jpg',
         width: 1920,
         height: 1080,
+        fps: 30,
+        duration: 7.9,
         frames: 237,
         bytes: 1230,
         variantIds: ['720-h264', '1280-h264', 'poster'],
@@ -429,6 +431,8 @@ describe('list', () => {
       posterUrl: null,
       width: null,
       height: null,
+      fps: null,
+      duration: null,
       frames: null,
       bytes: 0,
       variantIds: [],
@@ -526,6 +530,8 @@ describe('get', () => {
       posterUrl: '/uploads/poster.jpg',
       fallbackUrl: '/uploads/fallback.mp4',
       sourceUrl: '/uploads/master.mov',
+      // files.size is in kB: shown, never used as an exact byte count.
+      sourceSize: 6223130,
       diff: {
         missing: ['1920-h264', '1920-h265', 'fallback'],
         stale: [{ id: '1280-h264', changed: ['unknown'] }],
@@ -615,12 +621,8 @@ describe('get: runCommand', () => {
       { status: 'encoding', mode: 'local-cli' },
     ]);
 
-    expect(jobs.get(1)!.runCommand).toBe(
-      'svk run --server https://api.example.com --job 1 --json'
-    );
-    expect(jobs.get(2)!.runCommand).toBe(
-      'svk run --server https://api.example.com --job 2 --json'
-    );
+    expect(jobs.get(1)!.runCommand).toBe('svk run --server https://api.example.com --job 1 --json');
+    expect(jobs.get(2)!.runCommand).toBe('svk run --server https://api.example.com --job 2 --json');
   });
 
   it('gives no command to a server job or to a finished one', async () => {

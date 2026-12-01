@@ -15,7 +15,7 @@ import { ScrubPreview } from '../components/ScrubPreview';
 import { ReplaceMaster } from '../components/ReplaceMaster';
 import { ToneBadge } from '../components/ToneBadge';
 import { VariantsTable } from '../components/VariantsTable';
-import { formatDimensions, isJobActive, statusTone } from '../utils/format';
+import { formatBytes, formatDimensions, isJobActive, statusTone } from '../utils/format';
 import { previewOptions } from '../utils/preview';
 import { getTranslation } from '../utils/getTranslation';
 
@@ -61,14 +61,22 @@ const Master = ({ asset, action }: { asset: AssetDetail; action?: ReactNode }) =
   const { formatNumber } = useIntl();
   const { probe, posterUrl, noMaster } = asset;
   const decimal = (value: number) => formatNumber(value, { maximumFractionDigits: 2 });
+  const sequenceFps = asset.common?.fps;
 
   const facts = probe
     ? [
         { name: 'resolution', value: formatDimensions(probe.width, probe.height) },
-        { name: 'fps', value: t('asset.fpsValue', { fps: decimal(probe.fps) }) },
+        {
+          name: 'fps',
+          value:
+            sequenceFps && sequenceFps < probe.fps
+              ? t('asset.fpsCapped', { fps: decimal(probe.fps), sequence: decimal(sequenceFps) })
+              : t('asset.fpsValue', { fps: decimal(probe.fps) }),
+        },
         { name: 'duration', value: t('asset.seconds', { seconds: decimal(probe.duration) }) },
         { name: 'frames', value: formatNumber(probe.frames) },
         { name: 'audio', value: t(probe.hasAudio ? 'asset.audio.yes' : 'asset.audio.no') },
+        ...(asset.sourceSize ? [{ name: 'size', value: formatBytes(asset.sourceSize) }] : []),
       ]
     : [];
 

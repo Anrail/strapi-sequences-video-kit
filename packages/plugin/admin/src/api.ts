@@ -59,6 +59,10 @@ export interface AssetRow {
   posterUrl: string | null;
   width: number | null;
   height: number | null;
+  /** The frame rate of the sequence (the master's, capped). */
+  fps: number | null;
+  /** Seconds, of the master. */
+  duration: number | null;
   frames: number | null;
   /** Of the live variants. */
   bytes: number;
@@ -179,6 +183,8 @@ export interface AssetDetail {
   posterUrl: string | null;
   fallbackUrl: string | null;
   sourceUrl: string | null;
+  /** Approximate size of the master file (Strapi stores kB). */
+  sourceSize: number | null;
   jobs: Job[];
   copy: {
     slug: string;
