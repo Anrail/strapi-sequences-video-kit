@@ -417,6 +417,10 @@ const assets = ({ strapi, execFile }: Dependencies) => {
 
     const asset = await findAsset(session.assetId);
     const replaced = asset.sourceFileId ? await masterFile(asset) : null;
+    // A video picked from the Media Library lives elsewhere and may be used there: keep it.
+    const ownsReplaced =
+      replaced !== null &&
+      (await files().count({ where: { id: replaced.id, folder: asset.folderId } })) > 0;
     if (replaced) {
       // The capped rate is fixed for the life of the asset (spec 11, "No master").
       const current = await settings();
@@ -461,7 +465,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       sourceName: session.filename,
     });
     // After the new master is in place: a failure here leaves the old file, never no master.
-    if (replaced) {
+    if (replaced && ownsReplaced) {
       await upload('upload')
         .remove(replaced)
         .catch((error: Error) => logError(`the old master could not be removed: ${error.message}`));

@@ -22,7 +22,10 @@ import type {
   SequencePreset,
   Settings,
 } from '../api';
+import { buildOverrides, outputIds, validateOverrides } from '../utils/createForm';
 import { getTranslation } from '../utils/getTranslation';
+import { MediaPicker } from './MediaPicker';
+import type { PickedFile } from './MediaPicker';
 import { UploadField } from './UploadField';
 
 const FILE_ID = 'svk-create-master';
@@ -122,6 +125,10 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
   /** Null while the slug follows the title. */
   const [editedSlug, setEditedSlug] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
+  const [fromLibrary, setFromLibrary] = useState(false);
+  const [picked, setPicked] = useState<PickedFile | null>(null);
+  const [crf, setCrf] = useState<Record<string, string>>({});
+  const [posterTime, setPosterTime] = useState('');
   const [presets, setPresets] = useState<SequencePreset[] | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [presetsFailed, setPresetsFailed] = useState(false);
@@ -136,6 +143,14 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
   // The server reads an empty list as "every preset".
   const noPreset = presets !== null && selected.length === 0;
   const locked = creating || assetId !== null;
+  const outputs = presets ? outputIds(presets, selected) : [];
+  // Only the outputs that are being created can carry an override.
+  const form = {
+    crf: Object.fromEntries(outputs.flatMap(({ id }) => (id in crf ? [[id, crf[id]]] : []))),
+    posterTime,
+  };
+  const problems = validateOverrides(form);
+  const hasSource = fromLibrary ? picked !== null : file !== null;
 
   useEffect(() => {
     if (!hasPresets) return;
@@ -165,8 +180,15 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
         title: title.trim(),
         slug: slug || undefined,
         presetIds: presets ? selected : undefined,
+        overrides: buildOverrides(form),
+        sourceFileId: fromLibrary ? picked?.id : undefined,
       };
       const { data } = await post<{ data: CreatedAsset }>(ASSETS_URL, body);
+      if (fromLibrary) {
+        // Nothing to upload: the asset is already queued.
+        onClose();
+        return;
+      }
       setAssetId(data.data.id);
     } catch (err) {
       setError(errorMessage(err, t('create.error')));
@@ -196,7 +218,13 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
           <Button
             onClick={() => void create()}
             loading={creating}
-            disabled={!title.trim() || !file || presetsPending || noPreset}
+            disabled={
+              !title.trim() ||
+              !hasSource ||
+              presetsPending ||
+              noPreset ||
+              Object.keys(problems).length > 0
+            }
           >
             {t('create.submit')}
           </Button>
@@ -222,16 +250,44 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
           <Field.Hint />
         </Field.Root>
         {assetId === null && (
-          <Field.Root id={FILE_ID} name="master" required>
-            <Field.Label>{t('upload.file')}</Field.Label>
-            <input
-              id={FILE_ID}
-              type="file"
-              accept="video/*"
-              disabled={creating}
-              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-            />
-          </Field.Root>
+          <Flex direction="column" alignItems="stretch" gap={2}>
+            <Flex gap={4} role="radiogroup" aria-label={t('create.source')}>
+              <label>
+                <input
+                  type="radio"
+                  name="svk-source"
+                  checked={!fromLibrary}
+                  disabled={creating}
+                  onChange={() => setFromLibrary(false)}
+                />{' '}
+                {t('create.sourceUpload')}
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="svk-source"
+                  checked={fromLibrary}
+                  disabled={creating}
+                  onChange={() => setFromLibrary(true)}
+                />{' '}
+                {t('create.sourceLibrary')}
+              </label>
+            </Flex>
+            {fromLibrary ? (
+              <MediaPicker picked={picked} disabled={creating} onPick={setPicked} />
+            ) : (
+              <Field.Root id={FILE_ID} name="master" required>
+                <Field.Label>{t('upload.file')}</Field.Label>
+                <input
+                  id={FILE_ID}
+                  type="file"
+                  accept="video/*"
+                  disabled={creating}
+                  onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+                />
+              </Field.Root>
+            )}
+          </Flex>
         )}
         {hasPresets && (
           <Flex
@@ -265,6 +321,44 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
               </Checkbox>
             ))}
           </Flex>
+        )}
+        {assetId === null && (
+          <details>
+            <summary>{t('create.advanced')}</summary>
+            <Flex direction="column" alignItems="stretch" gap={3} paddingTop={3}>
+              {outputs.map((output) => (
+                <Field.Root
+                  key={output.id}
+                  name={`crf.${output.id}`}
+                  hint={t('create.crfHint', { crf: String(output.crf) })}
+                  error={problems[`crf.${output.id}`]}
+                >
+                  <Field.Label>{t('create.crfLabel', { id: output.id })}</Field.Label>
+                  <TextInput
+                    value={crf[output.id] ?? ''}
+                    placeholder={String(output.crf)}
+                    disabled={creating}
+                    onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                      setCrf((values) => ({ ...values, [output.id]: event.target.value }))
+                    }
+                  />
+                  <Field.Hint />
+                  <Field.Error />
+                </Field.Root>
+              ))}
+              <Field.Root name="posterTime" error={problems.posterTime}>
+                <Field.Label>{t('create.posterTime')}</Field.Label>
+                <TextInput
+                  value={posterTime}
+                  disabled={creating}
+                  onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                    setPosterTime(event.target.value)
+                  }
+                />
+                <Field.Error />
+              </Field.Root>
+            </Flex>
+          </details>
         )}
         {error && (
           <Typography textColor="danger600" role="alert">

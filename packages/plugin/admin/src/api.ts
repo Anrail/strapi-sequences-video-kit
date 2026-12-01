@@ -76,6 +76,9 @@ export interface CreateAsset {
   title: string;
   slug?: string;
   presetIds?: string[];
+  overrides?: { crf?: Record<string, number>; posterTime?: number };
+  /** A Media Library video as the master; no upload follows. */
+  sourceFileId?: number;
 }
 
 /** What the admin reads of the asset `POST /assets` answers with. */

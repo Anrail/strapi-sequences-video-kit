@@ -62,6 +62,7 @@ const setup = (report: Record<string, unknown> = REPORT) => {
     url: '/uploads/old.mov',
     mime: 'video/mp4',
     size: 0.01,
+    folder: 33,
   });
   fake.tables.assets.push({
     id: 1,
@@ -140,6 +141,20 @@ describe('replace master', () => {
       desiredOutputs(asset as unknown as Asset, context.settings)
     );
     expect(context.strapi.log.error).not.toHaveBeenCalled();
+  });
+
+  it('keeps a Media Library video that was picked as the master', async () => {
+    const context = setup();
+    // Picked from the library: the file lives outside the asset folder.
+    context.tables.files[0].folder = 5;
+    const id = await upload(context);
+
+    await context.uploads.complete(id);
+    await vi.waitFor(() => expect(context.tables.sessions[0].status).toBe('done'));
+
+    expect(context.media.upload.remove).not.toHaveBeenCalled();
+    expect(context.tables.files.some((file) => file.id === 9)).toBe(true);
+    expect(context.tables.assets[0].sourceFileId).not.toBe(9);
   });
 
   it('fails the session and leaves the asset alone when the frame rate would change', async () => {
