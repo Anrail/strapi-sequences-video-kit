@@ -1,0 +1,194 @@
+import { PLUGIN_ID } from './pluginId';
+
+const BASE_URL = `/${PLUGIN_ID}`;
+
+export const STATUS_URL = `${BASE_URL}/status`;
+export const SETTINGS_URL = `${BASE_URL}/settings`;
+export const ASSETS_URL = `${BASE_URL}/assets`;
+export const UPLOADS_URL = `${BASE_URL}/uploads`;
+export const assetUrl = (id: number) => `${ASSETS_URL}/${id}`;
+export const jobRetryUrl = (id: number) => `${BASE_URL}/jobs/${id}/retry`;
+export const jobCancelUrl = (id: number) => `${BASE_URL}/jobs/${id}/cancel`;
+
+export const ACTION_READ = `plugin::${PLUGIN_ID}.read`;
+export const ACTION_MANAGE = `plugin::${PLUGIN_ID}.manage`;
+export const ACTION_SETTINGS = `plugin::${PLUGIN_ID}.settings`;
+
+export type AssetKind = 'sequence' | 'stream';
+
+export type AssetStatus =
+  'draft' | 'uploading' | 'queued' | 'processing' | 'ready' | 'failed' | 'broken';
+
+export interface JobProgress {
+  output: string;
+  stage: string;
+  percent: number;
+}
+
+export interface ActiveJob {
+  id: number;
+  status: string;
+  progress: JobProgress | null;
+}
+
+/** A gallery row of `GET /assets`. */
+export interface AssetRow {
+  id: number;
+  kind: AssetKind;
+  title: string;
+  slug: string;
+  status: AssetStatus;
+  error: string | null;
+  posterUrl: string | null;
+  width: number | null;
+  height: number | null;
+  frames: number | null;
+  /** Of the live variants. */
+  bytes: number;
+  variantIds: string[];
+  outdated: boolean;
+  job: ActiveJob | null;
+}
+
+export interface Pagination {
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+export interface AssetList {
+  results: AssetRow[];
+  pagination: Pagination;
+}
+
+export interface Variant {
+  outputId: string;
+  rev: number;
+  signature: string;
+  folderId?: number | null;
+  entryFileId?: number | null;
+  entryUrl: string | null;
+  fileIds?: number[];
+  meta?: Record<string, unknown> | null;
+  bytes?: number;
+  processor?: string;
+  ffmpeg?: string;
+  encodedAt?: string;
+  retiredAt?: string | null;
+}
+
+export interface Job extends ActiveJob {
+  assetId: number;
+  kind: AssetKind;
+  mode: ProcessorMode | null;
+  priority: number;
+  attempts: number;
+  claimedBy: string | null;
+  cancelRequested: boolean;
+  logTail: string | null;
+  error: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+/** `GET /assets/:id`. */
+export interface AssetDetail {
+  id: number;
+  kind: AssetKind;
+  title: string;
+  slug: string;
+  status: AssetStatus;
+  error: string | null;
+  folderId: number | null;
+  sourceFileId: number | null;
+  posterFileId: number | null;
+  fallbackFileId: number | null;
+  probe: {
+    width: number;
+    height: number;
+    fps: number;
+    duration: number;
+    frames: number;
+    hasAudio: boolean;
+  } | null;
+  common: { fps?: number } | null;
+  presetIds: string[] | null;
+  overrides: {
+    crf?: Record<string, number>;
+    posterTime?: number;
+    audio?: boolean;
+    mode?: string;
+  } | null;
+  variants: Variant[];
+  diff: { missing: string[]; stale: string[]; obsolete: string[] };
+  outdated: boolean;
+  noMaster: boolean;
+  posterUrl: string | null;
+  fallbackUrl: string | null;
+  sourceUrl: string | null;
+  jobs: Job[];
+  copy: {
+    slug: string;
+    apiUrl: string;
+    entries: { id: string; url: string }[];
+    snippet: string;
+  };
+}
+
+interface Tool {
+  ok: boolean;
+  version?: string;
+}
+
+/** `GET /status`. */
+export interface Status {
+  processorMode: ProcessorMode;
+  processor: {
+    ok: boolean;
+    command: string[];
+    version?: string;
+    protocol?: { min: number; max: number };
+    error?: string;
+  };
+  protocolOk: boolean;
+  ffmpeg: Tool;
+  ffprobe: Tool;
+  encoders: { libx264: boolean; libx265: boolean; aac: boolean };
+  workDir: { path: string | null; ok: boolean; reason?: string; freeBytes?: number };
+  sizeLimit: number;
+  maxMasterBytes: number;
+  provider: string;
+}
+
+export type ProcessorMode = 'server' | 'local-cli' | 'remote';
+
+export interface CodecSettings {
+  enabled: boolean;
+  crf: number;
+}
+
+export interface SequencePreset {
+  id: string;
+  maxWidth: number;
+  gop: number;
+  enabled: boolean;
+  h264: CodecSettings;
+  h265: CodecSettings;
+}
+
+/** `GET /settings`. */
+export interface Settings {
+  processorMode: ProcessorMode;
+  sequencePresets: SequencePreset[];
+  chunkBytes: number;
+  fallback: { maxWidth: number; crf: number };
+  streamLadder: { height: number; crf: number; maxrateKbps: number }[];
+  streamSmallHeight: number;
+  streamMaxFps: number;
+  snippets: { sequence: string; stream: string };
+}
+
+export const errorMessage = (err: unknown, fallback: string): string =>
+  (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error
+    ?.message ?? fallback;
