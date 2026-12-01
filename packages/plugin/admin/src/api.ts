@@ -61,6 +61,9 @@ export interface AssetRow {
   bytes: number;
   variantIds: string[];
   outdated: boolean;
+  staleCount: number;
+  missingCount: number;
+  obsoleteCount: number;
   job: ActiveJob | null;
 }
 
@@ -120,10 +123,16 @@ export interface Job extends ActiveJob {
   finishedAt: string | null;
 }
 
+export interface StaleOutput {
+  id: string;
+  /** The keys of the output that changed, or `unknown`. */
+  changed: string[];
+}
+
 /** The live variants against the desired outputs, by output id. */
 export interface VariantDiff {
   missing: string[];
-  stale: string[];
+  stale: StaleOutput[];
   obsolete: string[];
 }
 

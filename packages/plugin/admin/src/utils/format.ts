@@ -52,6 +52,8 @@ export interface VariantRow {
   /** Null for a missing output. */
   variant: Variant | null;
   marks: VariantMark[];
+  /** Why a stale row is stale. */
+  changed?: string[];
 }
 
 /** `0 B`, `1.0 KB`, `2.9 MB`, `1.20 GB`; 1024 based. */
@@ -103,12 +105,11 @@ export const variantRows = (variants: Variant[], diff: VariantDiff): VariantRow[
   });
   const live = variants
     .filter((variant) => !variant.retiredAt)
-    .map((variant) =>
-      toRow(
-        variant,
-        (['stale', 'obsolete'] as const).filter((mark) => diff[mark].includes(variant.outputId))
-      )
-    );
+    .map((variant): VariantRow => {
+      const stale = diff.stale.find(({ id }) => id === variant.outputId);
+      if (stale) return { ...toRow(variant, ['stale']), changed: stale.changed };
+      return toRow(variant, diff.obsolete.includes(variant.outputId) ? ['obsolete'] : []);
+    });
   const missing = diff.missing.map((outputId): VariantRow => ({
     key: `${outputId}.missing`,
     outputId,

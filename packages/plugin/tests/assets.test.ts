@@ -400,6 +400,9 @@ describe('list', () => {
         bytes: 1230,
         variantIds: ['720-h264', '1280-h264', 'poster'],
         outdated: true,
+        staleCount: 1,
+        missingCount: 3,
+        obsoleteCount: 0,
         job: { id: 2, status: 'queued', progress: null },
       },
     ]);
@@ -525,7 +528,7 @@ describe('get', () => {
       sourceUrl: '/uploads/master.mov',
       diff: {
         missing: ['1920-h264', '1920-h265', 'fallback'],
-        stale: ['1280-h264'],
+        stale: [{ id: '1280-h264', changed: ['unknown'] }],
         obsolete: [],
       },
     });

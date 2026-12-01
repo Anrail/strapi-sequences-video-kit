@@ -12,6 +12,8 @@ import type { Settings } from './settings';
 export interface Variant {
   outputId: string;
   signature: string;
+  /** What it was encoded from; variants published by earlier versions have none. */
+  output?: Output;
   retiredAt?: string | null;
 }
 

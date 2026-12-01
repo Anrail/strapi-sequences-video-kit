@@ -283,6 +283,7 @@ describe('publisher', () => {
       outputId: AF,
       rev: 3,
       signature: signatureOf(OUTPUTS[0], { fps: 30 }),
+      output: OUTPUTS[0],
       folderId: expect.any(Number),
       entryFileId: ids[2],
       fileIds: ids,
@@ -338,6 +339,7 @@ describe('publisher', () => {
     ]);
     expect(variantOf('poster', 2)).toMatchObject({
       signature: signatureOf(OUTPUTS[1], { fps: 30 }),
+      output: OUTPUTS[1],
       folderId: ASSET_FOLDER,
       entryFileId: poster.row.id,
       fileIds: [poster.row.id],

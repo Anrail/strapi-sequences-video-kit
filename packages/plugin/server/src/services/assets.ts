@@ -55,6 +55,7 @@ export type UpdateInput = Omit<CreateInput, 'sourceFileId'>;
 export interface ListInput {
   kind?: unknown;
   status?: unknown;
+  outdated?: unknown;
   page?: unknown;
   pageSize?: unknown;
 }
@@ -177,6 +178,13 @@ const checkCount = (value: unknown, name: string): number => {
   return count;
 };
 
+/** A switch of a query string; absent means off. */
+const checkFlag = (value: unknown, name: string): boolean => {
+  if (value === undefined || value === 'false') return false;
+  if (value !== 'true') throw badRequest(`${name} must be true or false`);
+  return true;
+};
+
 /** The JSON of `svk probe --json` (spec 6); undefined when it does not describe a video. */
 const parseProbe = (stdout: string): { probe: Probe; bytes: number } | undefined => {
   let report: Record<string, unknown>;
@@ -205,11 +213,7 @@ const liveVariants = (asset: AssetRow) =>
 const diffOf = (asset: AssetRow, settings: Settings) => {
   const { missing, stale, obsolete } = diffVariants(asset, settings);
   return {
-    diff: {
-      missing: missing.map((output) => output.id),
-      stale: stale.map((output) => output.id),
-      obsolete,
-    },
+    diff: { missing: missing.map((output) => output.id), stale, obsolete },
     // Without a master there is nothing to encode again.
     outdated: Boolean(asset.sourceFileId) && (missing.length > 0 || stale.length > 0),
   };
@@ -512,7 +516,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       }
     },
 
-    async list({ kind, status, page = 1, pageSize = 24 }: ListInput) {
+    async list({ kind, status, outdated, page = 1, pageSize = 24 }: ListInput) {
       const where: Record<string, unknown> = {};
       if (kind !== undefined) where.kind = checkKind(kind);
       if (status !== undefined) {
@@ -522,21 +526,31 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         }
         where.status = status;
       }
+      const onlyOutdated = checkFlag(outdated, 'outdated');
       const pagination = {
         page: checkCount(page, 'page'),
         pageSize: checkCount(pageSize, 'pageSize'),
       };
+      const offset = (pagination.page - 1) * pagination.pageSize;
+      const current = await settings();
 
-      const [found, total, current] = await Promise.all([
-        rows().findMany({
-          where,
-          orderBy: NEWEST_FIRST,
-          limit: pagination.pageSize,
-          offset: (pagination.page - 1) * pagination.pageSize,
-        }) as Promise<AssetRow[]>,
-        rows().count({ where }),
-        settings(),
-      ]);
+      /** `outdated` is not stored, so every row is read and the page is cut afterwards. */
+      const outdatedPage = async () => {
+        const all: AssetRow[] = await rows().findMany({ where, orderBy: NEWEST_FIRST });
+        const matching = all.filter((asset) => diffOf(asset, current).outdated);
+        return [matching.slice(offset, offset + pagination.pageSize), matching.length] as const;
+      };
+      const storedPage = () =>
+        Promise.all([
+          rows().findMany({
+            where,
+            orderBy: NEWEST_FIRST,
+            limit: pagination.pageSize,
+            offset,
+          }) as Promise<AssetRow[]>,
+          rows().count({ where }) as Promise<number>,
+        ]);
+      const [found, total] = await (onlyOutdated ? outdatedPage() : storedPage());
       const urlOf = await fileUrls(found.map((asset) => asset.posterFileId));
       const active: JobRow[] = found.length
         ? await jobs().findMany({
@@ -553,6 +567,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         const duration = asset.probe?.duration;
         const fps = asset.common?.fps;
         const job = active.find((item) => item.assetId === asset.id);
+        const { diff, outdated } = diffOf(asset, current);
         return {
           id: asset.id,
           kind: asset.kind,
@@ -566,12 +581,15 @@ const assets = ({ strapi, execFile }: Dependencies) => {
           frames: duration && fps ? Math.round(duration * fps) : null,
           bytes: live.reduce((sum, variant) => sum + (variant.bytes ?? 0), 0),
           variantIds: live.map((variant) => variant.outputId),
-          outdated: diffOf(asset, current).outdated,
+          outdated,
+          staleCount: diff.stale.length,
+          missingCount: diff.missing.length,
+          obsoleteCount: diff.obsolete.length,
           job: job ? { id: job.id, status: job.status, progress: job.progress ?? null } : null,
         };
       });
 
-      return { results, pagination: { ...pagination, total: total as number } };
+      return { results, pagination: { ...pagination, total } };
     },
 
     /** `origin` (the admin request's) stands in for an empty server.url in the copy values. */

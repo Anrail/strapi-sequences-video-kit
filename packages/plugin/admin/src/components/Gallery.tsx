@@ -23,7 +23,8 @@ import { CreateDialog, ResumeDialog } from './CreateDialog';
 const POLL_MS = 3000;
 /** One request covers the gallery; it has no pages yet. */
 const PAGE_SIZE = 100;
-const FILTERS = ['all', 'ready', 'processing', 'failed', 'broken'] as const;
+/** Statuses, and `outdated`, which is a query of its own. */
+const FILTERS = ['all', 'ready', 'processing', 'failed', 'broken', 'outdated'] as const;
 const PERMISSIONS = [{ action: ACTION_MANAGE, subject: null }];
 
 type Filter = (typeof FILTERS)[number];
@@ -60,7 +61,8 @@ export const Gallery = ({ kind }: Props) => {
     // Kept over a failed request, so that polling outlasts it.
     let polling = false;
     const query = new URLSearchParams({ kind, pageSize: String(PAGE_SIZE) });
-    if (filter !== 'all') query.set('status', filter);
+    if (filter === 'outdated') query.set('outdated', 'true');
+    else if (filter !== 'all') query.set('status', filter);
 
     const load = async () => {
       try {

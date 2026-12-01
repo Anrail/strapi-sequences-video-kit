@@ -27,24 +27,44 @@ export const signatureOf = (
     .update(canonicalJson({ output, fps: common?.fps ?? null, recipe }))
     .digest('hex');
 
+export interface StaleOutput {
+  id: string;
+  /** The keys of the output that changed, or `unknown`. */
+  changed: string[];
+}
+
+/** The keys of a desired output whose values differ from what a variant was encoded from. */
+const changedKeys = (desired: Output, recorded: Output | undefined): string[] => {
+  const before = recorded as unknown as Record<string, unknown> | undefined;
+  const keys = before
+    ? Object.entries(desired)
+        .filter(([key, value]) => canonicalJson(value) !== canonicalJson(before[key]))
+        .map(([key]) => key)
+    : [];
+  // Nothing was recorded, or the difference is outside the output (frame rate, recipe version).
+  return keys.length ? keys : ['unknown'];
+};
+
 /** Compares the desired outputs of an asset with its live (not retired) variants. */
 export const diffVariants = (
   asset: Asset,
   settings: Settings
-): { missing: Output[]; stale: Output[]; obsolete: string[] } => {
+): { missing: Output[]; stale: StaleOutput[]; obsolete: string[] } => {
   const live = new Map(
     (asset.variants ?? [])
       .filter((variant) => !variant.retiredAt)
-      .map((variant) => [variant.outputId, variant.signature])
+      .map((variant) => [variant.outputId, variant])
   );
   const desired = desiredOutputs(asset, settings);
   const desiredIds = new Set(desired.map((output) => output.id));
 
   return {
     missing: desired.filter((output) => !live.has(output.id)),
-    stale: desired.filter(
-      (output) => live.has(output.id) && live.get(output.id) !== signatureOf(output, asset.common)
-    ),
+    stale: desired.flatMap((output) => {
+      const variant = live.get(output.id);
+      if (!variant || variant.signature === signatureOf(output, asset.common)) return [];
+      return [{ id: output.id, changed: changedKeys(output, variant.output) }];
+    }),
     obsolete: [...live.keys()].filter((outputId) => !desiredIds.has(outputId)),
   };
 };

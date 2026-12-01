@@ -164,11 +164,11 @@ const publisher = ({ strapi }: { strapi: Core.Strapi }) => {
   const switchVariant = async (
     assetId: number,
     output: Output,
-    encoded: Omit<PublishedVariant, 'signature'>
+    encoded: Omit<PublishedVariant, 'signature' | 'output'>
   ): Promise<number[]> => {
     // Read again: the uploads take long and the asset may have changed meanwhile.
     const asset = await findAsset(assetId);
-    const variant = { ...encoded, signature: signatureOf(output, asset.common) };
+    const variant = { ...encoded, signature: signatureOf(output, asset.common), output };
     const field =
       output.type === 'poster' || output.type === 'mp4' ? FILE_FIELDS[output.type] : null;
     const earlier = asset.variants ?? [];

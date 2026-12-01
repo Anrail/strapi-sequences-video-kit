@@ -35,6 +35,12 @@ export const VariantsTable = ({ variants, diff }: Props) => {
   const t = (id: string, values?: Record<string, string>) =>
     formatMessage({ id: getTranslation(id) }, values);
   const rows = variantRows(variants, diff);
+  const reason = (changed: string[]) =>
+    changed
+      .map((key) =>
+        key === 'unknown' ? t('variants.changedUnknown') : t('variants.changed', { key })
+      )
+      .join(', ');
 
   if (rows.length === 0) {
     return <Typography textColor="neutral600">{t('variants.empty')}</Typography>;
@@ -52,7 +58,7 @@ export const VariantsTable = ({ variants, diff }: Props) => {
         </Tr>
       </Thead>
       <Tbody>
-        {rows.map(({ key, outputId, variant, marks }) => {
+        {rows.map(({ key, outputId, variant, marks, changed }) => {
           const { meta, bytes, fileIds, rev, processor, ffmpeg, retiredAt } = variant ?? {};
           const color = retiredAt ? 'neutral500' : 'neutral800';
           const cells = [
@@ -80,6 +86,7 @@ export const VariantsTable = ({ variants, diff }: Props) => {
                       {t(`variants.mark.${mark}`)}
                     </Badge>
                   ))}
+                  {changed && <Typography textColor={color}>{reason(changed)}</Typography>}
                   {retiredAt && (
                     <Typography textColor={color}>
                       {t('variants.retired', { date: formatDate(retiredAt, DATE_TIME) })}

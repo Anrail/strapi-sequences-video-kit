@@ -110,7 +110,68 @@ describe('diffVariants', () => {
     );
 
     expect(diff.missing.map(({ id }) => id)).toEqual(['720-h264']);
-    expect(diff.stale.map(({ id }) => id)).toEqual(['1920-h264']);
+    expect(diff.stale).toEqual([{ id: '1920-h264', changed: ['unknown'] }]);
     expect(diff.obsolete).toEqual(['1280-h264']);
+  });
+
+  /** One live variant per desired output, with the output it was encoded from. */
+  const recorded = (target: Asset, settings = DEFAULT_SETTINGS) =>
+    desiredOutputs(target, settings).map((output) => ({
+      outputId: output.id,
+      signature: signatureOf(output, target.common),
+      output: structuredClone(output),
+    }));
+
+  it('names every key of a stale output that differs from the recorded one', () => {
+    const settings = structuredClone(DEFAULT_SETTINGS);
+    const preset = settings.sequencePresets.find(({ id }) => id === '720')!;
+    preset.maxWidth = 960;
+    preset.h264.crf = 20;
+
+    const diff = diffVariants({ ...asset, variants: recorded(asset) }, settings);
+
+    expect(diff.stale).toEqual([{ id: '720-h264', changed: ['maxWidth', 'crf'] }]);
+  });
+
+  it('compares nested values, whatever the order of their keys', () => {
+    const stream: Asset = { kind: 'stream', common: { fps: 30 } };
+    const variants = recorded(stream).map((variant) =>
+      variant.output.type === 'hls'
+        ? {
+            ...variant,
+            output: {
+              ...variant.output,
+              ladder: variant.output.ladder.map(({ height, crf, maxrateKbps }) => ({
+                maxrateKbps,
+                crf,
+                height,
+              })),
+            },
+          }
+        : variant
+    );
+    const settings = structuredClone(DEFAULT_SETTINGS);
+    settings.streamMaxFps = 25;
+
+    expect(diffVariants({ ...stream, variants }, settings).stale).toEqual([
+      { id: 'hls', changed: ['maxFps'] },
+    ]);
+
+    settings.streamLadder[0].crf = 30;
+    expect(diffVariants({ ...stream, variants }, settings).stale).toEqual([
+      { id: 'hls', changed: ['ladder', 'maxFps'] },
+    ]);
+  });
+
+  it('reports an unknown change when the output is the same but the signature is not', () => {
+    // The frame rate and the recipe version are part of the signature, not of the output.
+    const diff = diffVariants(
+      { ...asset, common: { fps: 25 }, variants: recorded(asset) },
+      DEFAULT_SETTINGS
+    );
+
+    expect(diff.stale.map(({ changed }) => changed)).toEqual(
+      desiredOutputs(asset, DEFAULT_SETTINGS).map(() => ['unknown'])
+    );
   });
 });

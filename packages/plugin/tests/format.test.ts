@@ -174,12 +174,18 @@ describe('variantRows', () => {
     expect(
       variantRows([fresh, stale, obsolete], {
         missing: [],
-        stale: ['1920-h264'],
+        stale: [{ id: '1920-h264', changed: ['crf'] }],
         obsolete: ['720-h264'],
       })
     ).toEqual([
       { key: 'poster.r1', outputId: 'poster', variant: fresh, marks: [] },
-      { key: '1920-h264.r2', outputId: '1920-h264', variant: stale, marks: ['stale'] },
+      {
+        key: '1920-h264.r2',
+        outputId: '1920-h264',
+        variant: stale,
+        marks: ['stale'],
+        changed: ['crf'],
+      },
       { key: '720-h264.r1', outputId: '720-h264', variant: obsolete, marks: ['obsolete'] },
     ]);
   });
@@ -197,8 +203,16 @@ describe('variantRows', () => {
     const retired = variant('1920-h264', 1, '2026-11-30T10:00:00.000Z');
     const live = variant('1920-h264', 2);
 
-    expect(variantRows([retired, live], { ...none, stale: ['1920-h264'] })).toEqual([
-      { key: '1920-h264.r2', outputId: '1920-h264', variant: live, marks: ['stale'] },
+    const stale = [{ id: '1920-h264', changed: ['maxWidth', 'crf'] }];
+
+    expect(variantRows([retired, live], { ...none, stale })).toEqual([
+      {
+        key: '1920-h264.r2',
+        outputId: '1920-h264',
+        variant: live,
+        marks: ['stale'],
+        changed: ['maxWidth', 'crf'],
+      },
       { key: '1920-h264.r1', outputId: '1920-h264', variant: retired, marks: [] },
     ]);
   });

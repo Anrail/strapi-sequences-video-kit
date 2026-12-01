@@ -51,8 +51,8 @@ const admin = ({ strapi }: { strapi: Core.Strapi }) => {
 
     listAssets: (ctx: Context) =>
       respond(ctx, () => {
-        const { kind, status, page, pageSize } = ctx.query as ListInput;
-        return service('assets').list({ kind, status, page, pageSize });
+        const { kind, status, outdated, page, pageSize } = ctx.query as ListInput;
+        return service('assets').list({ kind, status, outdated, page, pageSize });
       }),
 
     createAsset: (ctx: Context) =>

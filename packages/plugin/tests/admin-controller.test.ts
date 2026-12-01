@@ -60,7 +60,7 @@ describe('admin controller', () => {
 
   it('lists the assets for the query', async () => {
     const { controller, assets } = setup();
-    const query = { kind: 'stream', status: 'ready', page: '2', pageSize: '5' };
+    const query = { kind: 'stream', status: 'ready', outdated: 'true', page: '2', pageSize: '5' };
     const ctx = makeContext({ query: { ...query, other: 'x' } });
 
     await controller.listAssets(ctx);
