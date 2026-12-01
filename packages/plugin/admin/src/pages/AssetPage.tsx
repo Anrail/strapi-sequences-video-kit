@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Badge, Box, Button, Dialog, Flex, Link, Loader, Typography } from '@strapi/design-system';
 import { ArrowLeft, Images, Trash } from '@strapi/icons';
@@ -11,9 +11,11 @@ import type { AssetDetail } from '../api';
 import { CopyField } from '../components/CopyField';
 import { EncodeActions } from '../components/EncodeActions';
 import { JobsPanel } from '../components/JobsPanel';
+import { ScrubPreview } from '../components/ScrubPreview';
 import { ReplaceMaster } from '../components/ReplaceMaster';
 import { VariantsTable } from '../components/VariantsTable';
 import { formatDimensions, isJobActive, statusTone } from '../utils/format';
+import { previewOptions } from '../utils/preview';
 import { getTranslation } from '../utils/getTranslation';
 
 const POLL_MS = 3000;
@@ -185,6 +187,7 @@ const AssetPage = () => {
     };
   }, [get, id, fallback, version]);
 
+  const preview = useMemo(() => previewOptions(asset?.variants ?? []), [asset?.variants]);
   const title = asset?.title ?? t('asset.title');
 
   return (
@@ -241,6 +244,11 @@ const AssetPage = () => {
                     </Flex>
                   )}
                 </Panel>
+                {preview.length > 0 && (
+                  <Panel title={t('preview.title')}>
+                    <ScrubPreview options={preview} posterUrl={asset.posterUrl} />
+                  </Panel>
+                )}
                 <Panel title={t('variants.title')}>
                   {allowedActions.canManage && (
                     <EncodeActions

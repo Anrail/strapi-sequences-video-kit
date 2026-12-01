@@ -195,6 +195,8 @@ Stored names are unique, so a long edge TTL is safe.
 A player that fetches the files from another origin needs the bucket or CDN to allow cross-origin
 `GET` from the frontend.
 
+The scrub preview in the admin fetches manifests and chunks from the media host, so the bucket needs the read-only CORS rule (`GET`, `HEAD`) and the admin CSP must allow the host in `connect-src` (Strapi's default `connect-src` already allows `https:`).
+
 ## Permissions
 
 Admin actions, under **Settings → Administration panel → Roles → Plugins** (Super Admin has all):
