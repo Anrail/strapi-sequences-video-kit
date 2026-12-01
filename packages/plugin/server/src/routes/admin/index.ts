@@ -1,4 +1,4 @@
-import { ACTION_MANAGE } from '../../constants';
+import { ACTION_MANAGE, ACTION_READ, ACTION_SETTINGS } from '../../constants';
 
 const route = (method: string, path: string, handler: string, action: string) => ({
   method,
@@ -20,5 +20,14 @@ export default {
     route('GET', '/uploads/:id', 'uploads.get', ACTION_MANAGE),
     route('POST', '/uploads/:id/complete', 'uploads.complete', ACTION_MANAGE),
     route('DELETE', '/uploads/:id', 'uploads.abort', ACTION_MANAGE),
+    route('GET', '/status', 'admin.status', ACTION_READ),
+    route('GET', '/settings', 'admin.getSettings', ACTION_SETTINGS),
+    route('GET', '/assets', 'admin.listAssets', ACTION_READ),
+    route('POST', '/assets', 'admin.createAsset', ACTION_MANAGE),
+    route('GET', '/assets/:id', 'admin.getAsset', ACTION_READ),
+    route('PUT', '/assets/:id', 'admin.updateAsset', ACTION_MANAGE),
+    route('DELETE', '/assets/:id', 'admin.deleteAsset', ACTION_MANAGE),
+    route('POST', '/jobs/:id/retry', 'admin.retryJob', ACTION_MANAGE),
+    route('POST', '/jobs/:id/cancel', 'admin.cancelJob', ACTION_MANAGE),
   ],
 };

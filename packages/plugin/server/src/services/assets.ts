@@ -127,17 +127,44 @@ const checkTitle = (title: unknown): string => {
   return title;
 };
 
-const checkPresetIds = (presetIds: unknown): string[] | undefined => {
-  if (presetIds === undefined) return undefined;
+const checkPresetIds = (presetIds: unknown, settings: Settings): string[] => {
   if (!Array.isArray(presetIds) || !presetIds.every((id) => typeof id === 'string')) {
     throw badRequest('presetIds must be an array of strings');
+  }
+  const known = settings.sequencePresets.map((preset) => preset.id);
+  const unknown = presetIds.filter((id) => !known.includes(id));
+  if (unknown.length) {
+    throw badRequest(`presetIds names unknown presets: ${unknown.join(', ')}`);
   }
   return presetIds;
 };
 
+const isCrf = (value: unknown) =>
+  Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 51;
+
+/** What of the overrides reaches a job spec must pass its validator. */
 const checkOverrides = (overrides: unknown): Asset['overrides'] | undefined => {
   if (overrides === undefined) return undefined;
   if (!isObject(overrides)) throw badRequest('overrides must be an object');
+  const { crf, posterTime, audio, mode } = overrides;
+  if (crf !== undefined) {
+    if (!isObject(crf)) throw badRequest('overrides.crf must be an object');
+    for (const [outputId, value] of Object.entries(crf)) {
+      if (!isCrf(value)) {
+        throw badRequest(`overrides.crf.${outputId} must be an integer from 0 to 51`);
+      }
+    }
+  }
+  const isTime = Number.isFinite(posterTime) && (posterTime as number) >= 0;
+  if (posterTime !== undefined && !isTime) {
+    throw badRequest('overrides.posterTime must be a number of at least 0');
+  }
+  if (audio !== undefined && typeof audio !== 'boolean') {
+    throw badRequest('overrides.audio must be a boolean');
+  }
+  if (mode !== undefined && typeof mode !== 'string') {
+    throw badRequest('overrides.mode must be a string');
+  }
   return overrides;
 };
 
@@ -381,7 +408,10 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     async create(input: CreateInput, user?: { id: number }) {
       const kind = checkKind(input.kind);
       const title = checkTitle(input.title);
-      const presetIds = checkPresetIds(input.presetIds);
+      const presetIds =
+        input.presetIds === undefined
+          ? undefined
+          : checkPresetIds(input.presetIds, await settings());
       const overrides = checkOverrides(input.overrides);
       if (input.slug !== undefined) {
         if (!isValidSlug(input.slug)) {
@@ -562,7 +592,9 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       }
       const data = {
         ...(input.title !== undefined && { title: checkTitle(input.title) }),
-        ...(input.presetIds !== undefined && { presetIds: checkPresetIds(input.presetIds) }),
+        ...(input.presetIds !== undefined && {
+          presetIds: checkPresetIds(input.presetIds, await settings()),
+        }),
         ...(input.overrides !== undefined && { overrides: checkOverrides(input.overrides) }),
       };
       return (await rows().update({ where: { id: asset.id }, data })) as AssetRow;

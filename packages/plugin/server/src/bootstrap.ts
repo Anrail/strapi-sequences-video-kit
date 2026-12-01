@@ -3,6 +3,11 @@ import type { Core } from '@strapi/strapi';
 import { getConfig } from './config';
 import { PLUGIN_ID } from './constants';
 import { checkWorkDir } from './core/workdir';
+import { registerMediaDeleteListener } from './events';
+
+export const CLEANUP_TASK = 'sequences-video-kit-cleanup';
+/** Ends the Media Library listener of an instance; `destroy` calls it. */
+export const unsubscribers = new WeakMap<Core.Strapi, () => void>();
 
 const RBAC_ACTIONS = [
   { section: 'plugins', displayName: 'Read', uid: 'read', pluginName: PLUGIN_ID },
@@ -43,9 +48,30 @@ const startRunner = async (strapi: Core.Strapi) => {
   }
 };
 
+/** The Media Library listener and the cleanup, at boot and hourly; never fails the boot. */
+const startUpkeep = (strapi: Core.Strapi) => {
+  const report = (what: string) => (error: unknown) =>
+    strapi.log.error(`[${PLUGIN_ID}] ${what}: ${(error as Error).message}`);
+  const cleanup = async (): Promise<void> => strapi.plugin(PLUGIN_ID).service('cleanup').run();
+
+  try {
+    const unsubscribe = registerMediaDeleteListener(strapi);
+    if (unsubscribe) unsubscribers.set(strapi, unsubscribe);
+  } catch (error) {
+    report('deleted files are not watched')(error);
+  }
+  try {
+    strapi.cron.add({ [CLEANUP_TASK]: { task: cleanup, options: { rule: '0 * * * *' } } });
+  } catch (error) {
+    report('the hourly cleanup was not scheduled')(error);
+  }
+  cleanup().catch(report('the cleanup failed'));
+};
+
 const bootstrap = async ({ strapi }: { strapi: Core.Strapi }) => {
   await strapi.service('admin::permission').actionProvider.registerMany(RBAC_ACTIONS);
   if (await isWorkDirUsable(strapi)) await startRunner(strapi);
+  startUpkeep(strapi);
 };
 
 export default bootstrap;

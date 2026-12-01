@@ -246,6 +246,80 @@ describe('create', () => {
   });
 });
 
+const INVALID_JOB_INPUT: [string, string, Record<string, unknown>][] = [
+  ['overrides.crf', 'crf that is no object', { overrides: { crf: 20 } }],
+  ['overrides.crf', 'crf that is an array', { overrides: { crf: [20] } }],
+  ['overrides.crf.720-h264', 'a crf of 52', { overrides: { crf: { '720-h264': 52 } } }],
+  ['overrides.crf.720-h264', 'a negative crf', { overrides: { crf: { '720-h264': -1 } } }],
+  ['overrides.crf.fallback', 'a fractional crf', { overrides: { crf: { fallback: 20.5 } } }],
+  ['overrides.crf.fallback', 'a crf as text', { overrides: { crf: { fallback: '20' } } }],
+  ['overrides.crf.fallback', 'a crf of null', { overrides: { crf: { fallback: null } } }],
+  ['overrides.posterTime', 'a negative posterTime', { overrides: { posterTime: -1 } }],
+  ['overrides.posterTime', 'a posterTime as text', { overrides: { posterTime: '1' } }],
+  ['overrides.posterTime', 'a posterTime of null', { overrides: { posterTime: null } }],
+  ['overrides.posterTime', 'an endless posterTime', { overrides: { posterTime: Infinity } }],
+  ['overrides.audio', 'audio as text', { overrides: { audio: 'yes' } }],
+  ['overrides.mode', 'a numeric mode', { overrides: { mode: 1 } }],
+  ['presetIds', 'an unknown preset id', { presetIds: ['720', '999'] }],
+];
+
+/** Every override at the edge of its range, and a preset that is switched off. */
+const VALID_JOB_INPUT = {
+  presetIds: ['720', '2560'],
+  overrides: {
+    crf: { '720-h264': 0, fallback: 51 },
+    posterTime: 0,
+    audio: false,
+    mode: 'background',
+  },
+};
+
+describe('the input of a job', () => {
+  it.each(INVALID_JOB_INPUT)('create names %s for %s', async (field, _case, input) => {
+    const { service, tables, media } = setup();
+
+    await expect(service.create(create(input), USER)).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining(field),
+    });
+    expect(tables.assets).toEqual([]);
+    expect(media.folder.create).not.toHaveBeenCalled();
+  });
+
+  it.each(INVALID_JOB_INPUT)('update names %s for %s', async (field, _case, input) => {
+    const { service, tables } = setup();
+    seed(tables);
+    const before = { ...tables.assets[0] };
+
+    await expect(service.update(1, { title: 'New', ...input })).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining(field),
+    });
+    expect(tables.assets[0]).toEqual(before);
+  });
+
+  it('accepts valid presets and overrides', async () => {
+    const { service } = setup();
+
+    const asset = await service.create(create(VALID_JOB_INPUT), USER);
+
+    expect(asset).toMatchObject(VALID_JOB_INPUT);
+    await expect(service.update(asset.id, VALID_JOB_INPUT)).resolves.toMatchObject(VALID_JOB_INPUT);
+  });
+
+  it('follows the presets of the current settings', async () => {
+    const { service, settings } = setup();
+    settings.sequencePresets[0].id = 'small';
+
+    await expect(service.create(create({ presetIds: ['small'] }), USER)).resolves.toMatchObject({
+      presetIds: ['small'],
+    });
+    await expect(service.create(create({ presetIds: ['720'] }), USER)).rejects.toMatchObject({
+      status: 400,
+    });
+  });
+});
+
 describe('list', () => {
   it('computes the sizes, the bytes, outdated and the active job', async () => {
     const { service, tables } = setup();

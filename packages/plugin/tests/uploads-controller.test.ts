@@ -211,7 +211,7 @@ describe('upload routes', () => {
     ];
 
     expect(routes.type).toBe('admin');
-    expect(routes.routes).toEqual(
+    expect(routes.routes.filter((route: { handler: string }) => route.handler.startsWith('uploads.'))).toEqual(
       [
         ['POST', '/uploads', 'uploads.open'],
         ['PUT', '/uploads/:id/parts/:n', 'uploads.putPart'],

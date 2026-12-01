@@ -1,0 +1,81 @@
+import type { Core } from '@strapi/strapi';
+
+import { PLUGIN_ID } from '../constants';
+import { badRequest } from '../errors';
+import type { CreateInput, ListInput, UpdateInput } from '../services/assets';
+import { handle, type ResponseContext } from './respond';
+
+interface Context extends ResponseContext {
+  params: Record<string, string>;
+  query: Record<string, unknown>;
+  request: { body?: unknown };
+  state: { user?: { id: number } };
+}
+
+const idOf = (ctx: Context) => {
+  const text = ctx.params.id;
+  const value = Number(text);
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(value)) {
+    throw badRequest('id must be an integer');
+  }
+  return value;
+};
+
+/** The admin API (spec 12.1) next to the upload routes. */
+const admin = ({ strapi }: { strapi: Core.Strapi }) => {
+  const service = (name: string) => strapi.plugin(PLUGIN_ID).service(name);
+
+  /** Runs an action and answers `{ data }` with what it returns. */
+  const respond = (ctx: Context, action: () => Promise<unknown>, status = 200) =>
+    handle(ctx, async () => {
+      const data = await action();
+      ctx.status = status;
+      ctx.body = { data };
+    });
+
+  /** A job action, which answers with the id it was given. */
+  const onJob = (ctx: Context, action: 'retry' | 'cancel') =>
+    respond(ctx, async () => {
+      const id = idOf(ctx);
+      await service('runner')[action](id);
+      return { id };
+    });
+
+  return {
+    status: (ctx: Context) => respond(ctx, () => service('status').status()),
+
+    getSettings: (ctx: Context) => respond(ctx, () => service('settings').get()),
+
+    listAssets: (ctx: Context) =>
+      respond(ctx, () => {
+        const { kind, status, page, pageSize } = ctx.query as ListInput;
+        return service('assets').list({ kind, status, page, pageSize });
+      }),
+
+    createAsset: (ctx: Context) =>
+      respond(
+        ctx,
+        () => service('assets').create((ctx.request.body ?? {}) as CreateInput, ctx.state.user),
+        201
+      ),
+
+    getAsset: (ctx: Context) => respond(ctx, async () => service('assets').get(idOf(ctx))),
+
+    updateAsset: (ctx: Context) =>
+      respond(ctx, async () =>
+        service('assets').update(idOf(ctx), (ctx.request.body ?? {}) as UpdateInput)
+      ),
+
+    deleteAsset: (ctx: Context) =>
+      handle(ctx, async () => {
+        await service('assets').remove(idOf(ctx));
+        ctx.status = 204;
+      }),
+
+    retryJob: (ctx: Context) => onJob(ctx, 'retry'),
+
+    cancelJob: (ctx: Context) => onJob(ctx, 'cancel'),
+  };
+};
+
+export default admin;
