@@ -62,6 +62,16 @@ export const formatBytes = (bytes: number): string => {
   return scale ? `${(bytes / scale.size).toFixed(scale.decimals)} ${scale.unit}` : `${bytes} B`;
 };
 
+/** A rough duration: `45 s`, `3 min`, `1 h 5 min`. */
+export const formatDuration = (seconds: number): string => {
+  if (seconds < 60) return `${Math.round(seconds)} s`;
+  const total = Math.round(seconds / 60);
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  if (!hours) return `${minutes} min`;
+  return minutes ? `${hours} h ${minutes} min` : `${hours} h`;
+};
+
 /** `1920-h264` as `1920 h264`. */
 export const variantLabel = (id: string): string => id.replace(/-(h264|h265)$/, ' $1');
 

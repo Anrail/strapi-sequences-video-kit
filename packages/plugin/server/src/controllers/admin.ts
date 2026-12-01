@@ -49,6 +49,10 @@ const admin = ({ strapi }: { strapi: Core.Strapi }) => {
     /** Only stores the settings: encoding is always asked for separately (spec 11). */
     updateSettings: (ctx: Context) => respond(ctx, () => service('settings').set(ctx.request.body)),
 
+    /** What the proposed settings would change, without saving them. */
+    settingsImpact: (ctx: Context) =>
+      respond(ctx, () => service('settings').impact(ctx.request.body)),
+
     listAssets: (ctx: Context) =>
       respond(ctx, () => {
         const { kind, status, outdated, page, pageSize } = ctx.query as ListInput;
@@ -75,6 +79,12 @@ const admin = ({ strapi }: { strapi: Core.Strapi }) => {
         await service('assets').remove(idOf(ctx));
         ctx.status = 204;
       }),
+
+    encodeAsset: (ctx: Context) =>
+      respond(ctx, async () => service('assets').encode(idOf(ctx), ctx.request.body ?? {})),
+
+    bulkEncode: (ctx: Context) =>
+      respond(ctx, () => service('assets').bulkEncode(ctx.request.body ?? {})),
 
     retryJob: (ctx: Context) => onJob(ctx, 'retry'),
 

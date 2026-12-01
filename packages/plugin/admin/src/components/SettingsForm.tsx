@@ -13,11 +13,12 @@ import {
 import { useFetchClient, useNotification } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
 
-import { SETTINGS_URL, errorMessage } from '../api';
-import type { ProcessorMode, Settings } from '../api';
+import { BULK_ENCODE_URL, SETTINGS_IMPACT_URL, SETTINGS_URL, errorMessage } from '../api';
+import type { BulkEncodeResult, Impact, ProcessorMode, Settings } from '../api';
 import { getTranslation } from '../utils/getTranslation';
 import { toForm, toSettings, validateForm } from '../utils/settingsForm';
 import type { SettingsForm as FormState } from '../utils/settingsForm';
+import { ImpactDialog } from './ImpactDialog';
 import { PresetsEditor } from './PresetsEditor';
 import { SnippetEditor } from './SnippetEditor';
 
@@ -28,7 +29,7 @@ const SNIPPETS = ['sequence', 'stream'] as const;
 
 const useTranslate = () => {
   const { formatMessage } = useIntl();
-  return (id: string, values?: Record<string, string>) =>
+  return (id: string, values?: Record<string, string | number>) =>
     formatMessage({ id: getTranslation(id) }, values);
 };
 
@@ -70,7 +71,7 @@ const TextField = ({ name, label, value, error, disabled, onChange }: TextFieldP
 /** The editable settings of spec 3.2; read-only without the permission to save them. */
 export const SettingsForm = ({ canEdit }: { canEdit: boolean }) => {
   const t = useTranslate();
-  const { get, put } = useFetchClient();
+  const { get, put, post } = useFetchClient();
   const { toggleNotification } = useNotification();
 
   /** What the server holds; Reset returns to it. */
@@ -80,6 +81,8 @@ export const SettingsForm = ({ canEdit }: { canEdit: boolean }) => {
   /** Why the server rejected the last save. */
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** The values that wait for the editor to confirm what they change. */
+  const [confirm, setConfirm] = useState<{ values: Settings; impact: Impact } | null>(null);
   const fallback = t('settings.loadError');
 
   useEffect(() => {
@@ -130,18 +133,58 @@ export const SettingsForm = ({ canEdit }: { canEdit: boolean }) => {
 
   const reset = () => change(toForm(saved));
 
+  const reject = (err: unknown) => {
+    const reason = errorMessage(err, t('settings.saveError'));
+    setSaveError(reason);
+    toggleNotification({ type: 'danger', message: reason });
+  };
+
+  /** Queues the re-encoding that the saved settings ask for. */
+  const applyToAll = async (prune: boolean) => {
+    try {
+      const { data } = await post<{ data: BulkEncodeResult }>(BULK_ENCODE_URL, { prune });
+      const { queued, skipped } = data.data;
+      toggleNotification({
+        type: 'success',
+        message: t('settings.applied', { queued: queued.length, skipped: skipped.length }),
+      });
+    } catch (err) {
+      const reason = errorMessage(err, t('settings.applyError'));
+      toggleNotification({ type: 'danger', message: t('settings.savedNotApplied', { reason }) });
+    }
+  };
+
+  /** Saves the values; with `apply` the re-encoding is queued right after. */
+  const persist = async (values: Settings, apply?: { prune: boolean }) => {
+    setSaving(true);
+    try {
+      const { data } = await put<{ data: Settings }>(SETTINGS_URL, values);
+      setSaved(data.data);
+      setForm(toForm(data.data));
+      if (apply) await applyToAll(apply.prune);
+      else toggleNotification({ type: 'success', message: t('settings.saved') });
+    } catch (err) {
+      reject(err);
+    }
+    setConfirm(null);
+    setSaving(false);
+  };
+
+  /** Asks what the values would change first; with nothing affected they are just saved. */
   const save = async () => {
     setSaving(true);
     setSaveError(null);
+    const values = toSettings(form);
     try {
-      const { data } = await put<{ data: Settings }>(SETTINGS_URL, toSettings(form));
-      setSaved(data.data);
-      setForm(toForm(data.data));
-      toggleNotification({ type: 'success', message: t('settings.saved') });
+      const { data } = await post<{ data: Impact }>(SETTINGS_IMPACT_URL, values);
+      const { toCreate, toReencode, obsolete } = data.data;
+      if (toCreate + toReencode + obsolete === 0) {
+        await persist(values);
+        return;
+      }
+      setConfirm({ values, impact: data.data });
     } catch (err) {
-      const reason = errorMessage(err, t('settings.saveError'));
-      setSaveError(reason);
-      toggleNotification({ type: 'danger', message: reason });
+      reject(err);
     }
     setSaving(false);
   };
@@ -230,6 +273,15 @@ export const SettingsForm = ({ canEdit }: { canEdit: boolean }) => {
             {t('settings.save')}
           </Button>
         </Flex>
+      )}
+      {confirm && (
+        <ImpactDialog
+          impact={confirm.impact}
+          saving={saving}
+          onCancel={() => setConfirm(null)}
+          onSave={() => void persist(confirm.values)}
+          onApply={(prune) => void persist(confirm.values, { prune })}
+        />
       )}
     </>
   );

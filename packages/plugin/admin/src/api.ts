@@ -4,9 +4,12 @@ const BASE_URL = `/${PLUGIN_ID}`;
 
 export const STATUS_URL = `${BASE_URL}/status`;
 export const SETTINGS_URL = `${BASE_URL}/settings`;
+export const SETTINGS_IMPACT_URL = `${SETTINGS_URL}/impact`;
 export const ASSETS_URL = `${BASE_URL}/assets`;
+export const BULK_ENCODE_URL = `${ASSETS_URL}/bulk-encode`;
 export const UPLOADS_URL = `${BASE_URL}/uploads`;
 export const assetUrl = (id: number) => `${ASSETS_URL}/${id}`;
+export const assetEncodeUrl = (id: number) => `${assetUrl(id)}/encode`;
 export const uploadUrl = (id: number) => `${UPLOADS_URL}/${id}`;
 export const uploadCompleteUrl = (id: number) => `${uploadUrl(id)}/complete`;
 export const uploadPartUrl = (id: number, n: number) => `${uploadUrl(id)}/parts/${n}`;
@@ -178,6 +181,25 @@ export interface AssetDetail {
     entries: { id: string; url: string }[];
     snippet: string;
   };
+}
+
+/** What `POST /assets/:id/encode` is asked to do. */
+export type EncodeMode = 'update' | 'all' | 'prune';
+
+/** `POST /settings/impact`: what the proposed settings would change. */
+export interface Impact {
+  /** The assets with a missing or a stale output. */
+  assets: number;
+  toCreate: number;
+  toReencode: number;
+  obsolete: number;
+  estimatedSeconds: number;
+}
+
+/** `POST /assets/bulk-encode`, as asset ids. */
+export interface BulkEncodeResult {
+  queued: number[];
+  skipped: number[];
 }
 
 interface Tool {

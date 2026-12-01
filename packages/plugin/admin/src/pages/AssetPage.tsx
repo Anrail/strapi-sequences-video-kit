@@ -9,6 +9,7 @@ import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { ACTION_MANAGE, assetUrl, errorMessage } from '../api';
 import type { AssetDetail } from '../api';
 import { CopyField } from '../components/CopyField';
+import { EncodeActions } from '../components/EncodeActions';
 import { JobsPanel } from '../components/JobsPanel';
 import { VariantsTable } from '../components/VariantsTable';
 import { formatDimensions, isJobActive, statusTone } from '../utils/format';
@@ -230,6 +231,12 @@ const AssetPage = () => {
                   <Master asset={asset} />
                 </Panel>
                 <Panel title={t('variants.title')}>
+                  {allowedActions.canManage && (
+                    <EncodeActions
+                      asset={asset}
+                      onChanged={() => setVersion((value) => value + 1)}
+                    />
+                  )}
                   <VariantsTable variants={asset.variants} diff={asset.diff} />
                 </Panel>
                 <Panel title={t('copy.title')}>

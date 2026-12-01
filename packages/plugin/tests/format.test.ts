@@ -4,6 +4,7 @@ import {
   canRetry,
   formatDimensions,
   formatBytes,
+  formatDuration,
   isActive,
   isJobActive,
   jobProgress,
@@ -215,5 +216,19 @@ describe('variantRows', () => {
       },
       { key: '1920-h264.r1', outputId: '1920-h264', variant: retired, marks: [] },
     ]);
+  });
+});
+
+describe('formatDuration', () => {
+  it.each([
+    [0, '0 s'],
+    [59, '59 s'],
+    [60, '1 min'],
+    [150, '3 min'],
+    [3599, '1 h'],
+    [3900, '1 h 5 min'],
+    [7200, '2 h'],
+  ])('formats %d seconds as %s', (seconds, text) => {
+    expect(formatDuration(seconds)).toBe(text);
   });
 });

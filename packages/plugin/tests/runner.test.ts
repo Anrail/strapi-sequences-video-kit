@@ -324,8 +324,8 @@ describe('the queue', () => {
       sourceUrl: 'https://cdn.example/master.mov',
     });
 
-    await settle();
-    expect(spawn).toHaveBeenCalledTimes(1);
+    // Polls instead of a fixed pause: the full suite under load can take longer than 40 ms.
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1), { timeout: 2000 });
   });
 
   it('does nothing on wake before it was started', async () => {

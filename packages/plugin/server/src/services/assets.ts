@@ -1,7 +1,7 @@
 import { promises } from 'node:fs';
 import { join } from 'node:path';
 import type { Core } from '@strapi/strapi';
-import type { JobSpec, Probe } from 'sequences-video-kit-processor/protocol';
+import type { JobSpec, Output, Probe } from 'sequences-video-kit-processor/protocol';
 
 import { getConfig } from '../config';
 import {
@@ -38,6 +38,10 @@ const LATEST_JOBS = 10;
 /** Outputs that are a plain file, not a manifest a player loads. */
 const PLAIN_OUTPUTS = ['poster', 'fallback'];
 const NEWEST_FIRST = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
+const ENCODE_MODES = ['update', 'all', 'prune'] as const;
+/** Job priorities (spec 9.1): what an editor asks for runs before a bulk re-encode. */
+const EDITOR_PRIORITY = 1;
+const BULK_PRIORITY = 2;
 
 type Kind = JobSpec['kind'];
 
@@ -61,6 +65,7 @@ export interface ListInput {
 }
 
 interface VariantRow extends Variant {
+  folderId?: number | null;
   entryFileId?: number | null;
   bytes?: number;
 }
@@ -219,6 +224,31 @@ const diffOf = (asset: AssetRow, settings: Settings) => {
   };
 };
 
+const checkMode = (mode: unknown): (typeof ENCODE_MODES)[number] => {
+  const known = ENCODE_MODES.find((item) => item === mode);
+  if (!known) throw badRequest(`mode must be one of ${ENCODE_MODES.join(', ')}`);
+  return known;
+};
+
+/** The desired outputs that are missing or stale. */
+const pendingOutputs = (asset: AssetRow, settings: Settings): Output[] => {
+  const { missing, stale } = diffVariants(asset, settings);
+  const pending = new Set([...missing, ...stale].map(({ id }) => id));
+  return desiredOutputs(asset, settings).filter((output) => pending.has(output.id));
+};
+
+/** Runs the actions given to it one at a time, in the order of the calls. */
+const createLock = () => {
+  /** Settles when the last holder is done. */
+  let last: Promise<unknown> = Promise.resolve();
+  return <T>(action: () => Promise<T>): Promise<T> => {
+    const result = last.then(action);
+    // A failure belongs to its caller and does not stop the next one.
+    last = result.catch(() => {});
+    return result;
+  };
+};
+
 /** `rename`, or copy and delete when the two paths are on different devices. */
 const moveFile = async (from: string, to: string) => {
   try {
@@ -239,10 +269,14 @@ interface Dependencies {
 const assets = ({ strapi, execFile }: Dependencies) => {
   /** Assets whose files the plugin is deleting itself. */
   const deleting = new Set<number>();
+  /** Assets whose obsolete variants are being removed. */
+  const pruning = new Set<number>();
   /** The master finalisation under way of an asset; it never rejects. */
   const finalising = new Map<number, Promise<void>>();
-  /** Settles when the last holder of the folder lock is done. */
-  let folderLock: Promise<unknown> = Promise.resolve();
+  /** One at a time, so that parallel calls do not each create a missing shared folder. */
+  const withFolderLock = createLock();
+  /** One at a time, so that parallel requests do not queue two jobs for one asset. */
+  const withEncodeLock = createLock();
 
   const rows = () => strapi.db.query(ASSET_UID);
   const jobs = () => strapi.db.query(JOB_UID);
@@ -271,14 +305,6 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       : [];
     const urls = new Map<unknown, string>(found.map((file) => [file.id, file.url]));
     return (id) => urls.get(id) ?? null;
-  };
-
-  /** One at a time, so that parallel calls do not each create a missing shared folder. */
-  const withFolderLock = <T>(action: () => Promise<T>): Promise<T> => {
-    const result = folderLock.then(action);
-    // A failure belongs to its caller and does not stop the next one.
-    folderLock = result.catch(() => {});
-    return result;
   };
 
   /** `Video Kit/<Sequences|Streams>/<slug>`; the two parents are shared (spec 9.3). */
@@ -353,7 +379,11 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       assetId,
       outputs: desiredOutputs(asset as AssetRow, current),
       priority: 0,
-      sourceUrl: absoluteUrl(file.url, serverUrl()),
+      // The processor downloads over http, so a relative URL needs the address of this server.
+      sourceUrl: absoluteUrl(
+        file.url,
+        serverUrl() || ((strapi.config.get('server.absoluteUrl') as string | undefined) ?? '')
+      ),
       sourceBytes,
       sourceName,
     });
@@ -442,8 +472,115 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     clearTimeout(timeout);
   };
 
+  /** The file of the master; null for an asset that cannot be encoded again. */
+  const masterFile = async ({ sourceFileId }: AssetRow): Promise<FileRow | null> =>
+    sourceFileId ? files().findOne({ where: { id: sourceFileId } }) : null;
+
+  /** Whether the asset has a job that is queued or running. */
+  const isBusy = async (assetId: number) =>
+    (await jobs().count({ where: { assetId, status: { $in: ACTIVE_JOB_STATUSES } } })) > 0;
+
+  /** Queues a job that downloads the master again. */
+  const queueEncode = (asset: AssetRow, file: FileRow, outputs: Output[], priority: number) => {
+    // The processor downloads over http, so a relative URL needs the address of this server.
+    const base = serverUrl() || (strapi.config.get('server.absoluteUrl') as string | undefined);
+    return runner().enqueue({
+      assetId: asset.id,
+      outputs,
+      priority,
+      sourceUrl: absoluteUrl(file.url, base ?? ''),
+      sourceBytes: Math.round(file.size * 1000),
+      sourceName: file.name,
+    });
+  };
+
+  /** Deletes the live variants of these outputs with their revision folders (spec 11). */
+  const prune = async (asset: AssetRow, obsolete: string[]): Promise<string[]> => {
+    if (!obsolete.length) return [];
+    const isObsolete = (variant: VariantRow) =>
+      !variant.retiredAt && obsolete.includes(variant.outputId);
+    // The asset folder holds the master: it is never deleted here.
+    const folderIds = (asset.variants ?? [])
+      .filter(isObsolete)
+      .map((variant) => variant.folderId)
+      .filter((id): id is number => isPositiveInteger(id) && id !== asset.folderId);
+
+    // The files of a live variant go away here, which must not mark the asset broken.
+    pruning.add(asset.id);
+    try {
+      if (folderIds.length) await upload('folder').deleteByIds(folderIds);
+      // Read again: the deletes take long.
+      const current = await findAsset(asset.id);
+      await rows().update({
+        where: { id: asset.id },
+        data: { variants: (current.variants ?? []).filter((variant) => !isObsolete(variant)) },
+      });
+    } finally {
+      pruning.delete(asset.id);
+    }
+    return obsolete;
+  };
+
   return {
-    isDeleting: (assetId: number): boolean => deleting.has(assetId),
+    /** Whether the plugin is deleting files of this asset. */
+    isDeleting: (assetId: number): boolean => deleting.has(assetId) || pruning.has(assetId),
+
+    /** Queues a re-encode of one asset, or removes its obsolete variants (spec 11). */
+    async encode(id: number, input: { mode?: unknown }) {
+      const mode = checkMode(input.mode);
+      return withEncodeLock(async () => {
+        const asset = await findAsset(id);
+        const file = await masterFile(asset);
+        if (!file) throw conflict(`asset ${asset.id} has no master file (noMaster)`);
+        if (deleting.has(asset.id)) throw conflict(`asset ${asset.id} is being deleted`);
+        if (await isBusy(asset.id)) {
+          throw conflict(`asset ${asset.id} already has a queued or active job`);
+        }
+        const current = await settings();
+        if (mode === 'prune') {
+          return { removed: await prune(asset, diffVariants(asset, current).obsolete) };
+        }
+        const outputs =
+          mode === 'all' ? desiredOutputs(asset, current) : pendingOutputs(asset, current);
+        if (!outputs.length) throw badRequest('there is nothing to update');
+        const job = await queueEncode(asset, file, outputs, EDITOR_PRIORITY);
+        return { jobId: job.id as number };
+      });
+    },
+
+    /**
+     * Queues an update of every outdated asset and, with `prune`, removes the obsolete variants.
+     * An asset that has work but no master or an unfinished job is skipped.
+     */
+    async bulkEncode(input: { prune?: unknown }) {
+      const withPrune = input.prune === undefined ? false : input.prune;
+      if (typeof withPrune !== 'boolean') throw badRequest('prune must be a boolean');
+      return withEncodeLock(async () => {
+        const current = await settings();
+        const all: AssetRow[] = await rows().findMany({ orderBy: { id: 'asc' } });
+        const queued: number[] = [];
+        const skipped: number[] = [];
+        for (const asset of all) {
+          // Never had a master: there is nothing to encode from.
+          if (!asset.sourceFileId) continue;
+          const outputs = pendingOutputs(asset, current);
+          const obsolete = withPrune ? diffVariants(asset, current).obsolete : [];
+          if (!outputs.length && !obsolete.length) continue;
+
+          const file = await masterFile(asset);
+          if (!file || deleting.has(asset.id) || (await isBusy(asset.id))) {
+            skipped.push(asset.id);
+            continue;
+          }
+          // Before the job is queued: the runner may start it at once.
+          await prune(asset, obsolete);
+          if (!outputs.length) continue;
+          await queueEncode(asset, file, outputs, BULK_PRIORITY);
+          queued.push(asset.id);
+        }
+        return { queued, skipped };
+      });
+    },
 
     async create(input: CreateInput, user?: { id: number }) {
       const kind = checkKind(input.kind);
