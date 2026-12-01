@@ -7,6 +7,12 @@ export type JobStatus = 'queued' | (typeof ACTIVE)[number] | (typeof FINAL)[numb
 
 export type LeaseEvent =
   | { type: 'start' }
+  /** A worker takes a queued job. */
+  | { type: 'claim' }
+  /** A worker reports the next stage; only forward. */
+  | { type: 'stage'; stage: 'encoding' | 'uploading' }
+  /** A worker has sent every file. */
+  | { type: 'uploaded' }
   | { type: 'encoded' }
   | { type: 'published'; status: 'done' | 'partial' }
   /** Code 1 can be retried and consumes an attempt; code 2 is permanent. */
@@ -34,6 +40,9 @@ const LOST_ERROR = 'The job was interrupted before it finished';
 
 const ALLOWED: Record<LeaseEvent['type'], readonly string[]> = {
   start: ['queued'],
+  claim: ['queued'],
+  stage: ['claimed', 'encoding'],
+  uploaded: ['claimed', 'encoding', 'uploading'],
   encoded: ['encoding'],
   published: ['publishing'],
   exit: ACTIVE,
@@ -64,6 +73,16 @@ export const transition = (
   switch (event.type) {
     case 'start':
       return { status: 'encoding', startedAt: now };
+    case 'claim':
+      return { status: 'claimed', startedAt: now };
+    case 'stage':
+      // Forward only: claimed < encoding < uploading.
+      if (event.stage === 'encoding' && job.status !== 'claimed') {
+        throw new Error(`cannot apply stage encoding to a job that is ${job.status}`);
+      }
+      return { status: event.stage };
+    case 'uploaded':
+      return { status: 'publishing' };
     case 'encoded':
       return { status: 'publishing' };
     case 'published':

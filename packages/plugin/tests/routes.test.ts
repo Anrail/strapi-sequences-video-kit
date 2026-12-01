@@ -66,10 +66,18 @@ describe('admin routes', () => {
 });
 
 describe('content API routes', () => {
-  it('exposes one sequence route and does not disable auth', () => {
+  const WORKER = [
+    ['GET', '/worker/hello', 'worker.hello'],
+    ['POST', '/worker/jobs/claim', 'worker.claim'],
+    ['POST', '/worker/jobs/:id/heartbeat', 'worker.heartbeat'],
+    ['POST', '/worker/jobs/:id/fail', 'worker.fail'],
+  ];
+
+  it('exposes the sequence route and does not disable auth', () => {
     expect(contentApiRoutes.type).toBe('content-api');
-    expect(contentApiRoutes.routes).toHaveLength(1);
-    const [route] = contentApiRoutes.routes as any[];
+    const route = (contentApiRoutes.routes as any[]).find(
+      ({ path }) => path === '/sequences/:slug'
+    );
     expect(route).toMatchObject({
       method: 'GET',
       path: '/sequences/:slug',
@@ -77,5 +85,18 @@ describe('content API routes', () => {
     });
     expect(route.config?.auth).not.toBe(false);
     expect(hasAction(route.handler)).toBe(true);
+  });
+
+  it('lists the four worker routes with their handlers', () => {
+    expect(contentApiRoutes.routes).toHaveLength(1 + WORKER.length);
+    for (const [method, path, handler] of WORKER) {
+      const route = (contentApiRoutes.routes as any[]).find((item) => item.path === path);
+      expect(route).toMatchObject({ method, path, handler });
+      expect(route.config?.auth).not.toBe(false);
+    }
+  });
+
+  it.each(WORKER.map(([, , handler]) => handler))('has the handler %s', (handler) => {
+    expect(hasAction(handler)).toBe(true);
   });
 });

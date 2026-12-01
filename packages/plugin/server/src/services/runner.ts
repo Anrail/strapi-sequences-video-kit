@@ -29,7 +29,7 @@ const STOP_TIMEOUT_MS = 5000;
 const PROGRESS_INTERVAL_MS = 1000;
 const LOG_TAIL_BYTES = 8 * 1024;
 /** Priority, then creation time (spec 11). */
-const QUEUE_ORDER = [
+export const QUEUE_ORDER = [
   { priority: 'asc' as const },
   { createdAt: 'asc' as const },
   { id: 'asc' as const },
@@ -55,7 +55,7 @@ export interface Child extends EventEmitter {
 
 export type Spawn = (file: string, args: string[], options: SpawnOptions) => Child;
 
-interface JobRow {
+export interface JobRow {
   id: number;
   assetId: number;
   status: string;
@@ -614,6 +614,8 @@ const runner = ({ strapi, spawn = nodeSpawn as Spawn, now = Date.now }: Dependen
     wake,
     recover,
     cancel,
+    /** The finishing logic of every mode, for the worker service. */
+    applyEvent: apply,
 
     async retry(jobId: number): Promise<void> {
       const job: JobRow | null = await jobs().findOne({ where: { id: jobId } });

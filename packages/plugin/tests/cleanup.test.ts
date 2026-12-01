@@ -456,7 +456,8 @@ describe('bootstrap and destroy', () => {
     await bootstrap({ strapi });
 
     expect(eventHub.on).toHaveBeenCalledWith('media.delete', expect.any(Function));
-    expect(cron.add).toHaveBeenCalledTimes(1);
+    // The cleanup and the lease sweep of the worker jobs.
+    expect(cron.add).toHaveBeenCalledTimes(2);
     expect(cron.add).toHaveBeenCalledWith({
       [TASK]: { task: expect.any(Function), options: { rule: '0 * * * *' } },
     });

@@ -6,6 +6,7 @@ import { checkWorkDir } from './core/workdir';
 import { registerMediaDeleteListener } from './events';
 
 export const CLEANUP_TASK = 'sequences-video-kit-cleanup';
+export const LEASE_SWEEP_TASK = 'sequences-video-kit-lease-sweep';
 /** Ends the Media Library listener of an instance; `destroy` calls it. */
 export const unsubscribers = new WeakMap<Core.Strapi, () => void>();
 
@@ -64,6 +65,12 @@ const startUpkeep = (strapi: Core.Strapi) => {
     strapi.cron.add({ [CLEANUP_TASK]: { task: cleanup, options: { rule: '0 * * * *' } } });
   } catch (error) {
     report('the hourly cleanup was not scheduled')(error);
+  }
+  try {
+    const sweep = async (): Promise<void> => strapi.plugin(PLUGIN_ID).service('worker').sweep();
+    strapi.cron.add({ [LEASE_SWEEP_TASK]: { task: sweep, options: { rule: '*/30 * * * * *' } } });
+  } catch (error) {
+    report('the lease sweep was not scheduled')(error);
   }
   cleanup().catch(report('the cleanup failed'));
 };

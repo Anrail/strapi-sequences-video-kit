@@ -130,3 +130,50 @@ describe('transition', () => {
     expect(() => apply(status, event)).toThrow(`cannot apply ${type} to a job that is ${status}`);
   });
 });
+
+describe('worker events', () => {
+  it('claims a queued job', () => {
+    expect(apply('queued', { type: 'claim' })).toEqual({ status: 'claimed', startedAt: NOW });
+  });
+
+  it.each([
+    ['claimed', 'encoding'],
+    ['claimed', 'uploading'],
+    ['encoding', 'uploading'],
+  ] as const)('moves a %s job forward to %s', (from, stage) => {
+    expect(apply(from, { type: 'stage', stage })).toEqual({ status: stage });
+  });
+
+  it.each([
+    ['encoding', 'encoding'],
+    ['uploading', 'uploading'],
+    ['uploading', 'encoding'],
+  ] as const)('refuses to move a %s job to %s', (from, stage) => {
+    expect(() => apply(from, { type: 'stage', stage })).toThrow(/cannot apply stage/);
+  });
+
+  it.each(['queued', 'publishing', ...FINAL])('refuses a stage of a job that is %s', (status) => {
+    expect(() => apply(status, { type: 'stage', stage: 'uploading' })).toThrow(
+      /cannot apply stage/
+    );
+  });
+
+  it.each(['claimed', 'encoding', 'uploading'])('moves a %s job to publishing', (status) => {
+    expect(apply(status, { type: 'uploaded' })).toEqual({ status: 'publishing' });
+  });
+
+  it.each(['queued', 'publishing', ...FINAL])('refuses uploaded for a job that is %s', (status) => {
+    expect(() => apply(status, { type: 'uploaded' })).toThrow(/cannot apply uploaded/);
+  });
+
+  it('refuses a claim of a job that is not queued', () => {
+    for (const status of [...ACTIVE, ...FINAL]) {
+      expect(() => apply(status, { type: 'claim' })).toThrow(`cannot apply claim`);
+    }
+  });
+
+  it('takes lost and exit from claimed', () => {
+    expect(apply('claimed', { type: 'lost' }).status).toBe('queued');
+    expect(apply('claimed', { type: 'exit', code: 2, error: 'x' }).status).toBe('failed');
+  });
+});

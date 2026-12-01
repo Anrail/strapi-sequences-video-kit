@@ -8,5 +8,29 @@ export default {
       handler: 'sequence.findOne',
       config: { policies: [] },
     },
+    {
+      method: 'GET',
+      path: '/worker/hello',
+      handler: 'worker.hello',
+      config: { policies: [] },
+    },
+    {
+      method: 'POST',
+      path: '/worker/jobs/claim',
+      handler: 'worker.claim',
+      config: { policies: [] },
+    },
+    {
+      method: 'POST',
+      path: '/worker/jobs/:id/heartbeat',
+      handler: 'worker.heartbeat',
+      config: { policies: [] },
+    },
+    {
+      method: 'POST',
+      path: '/worker/jobs/:id/fail',
+      handler: 'worker.fail',
+      config: { policies: [] },
+    },
   ],
 };

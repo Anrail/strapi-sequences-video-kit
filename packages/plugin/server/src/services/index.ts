@@ -5,6 +5,7 @@ import runner from './runner';
 import settings from './settings';
 import status from './status';
 import uploads from './uploads';
+import worker from './worker';
 
 const services: Record<string, unknown> = {
   assets,
@@ -14,6 +15,7 @@ const services: Record<string, unknown> = {
   settings,
   status,
   uploads,
+  worker,
 };
 
 export default services;

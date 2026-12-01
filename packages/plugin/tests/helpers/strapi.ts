@@ -26,11 +26,22 @@ const makeQuery = () => ({
   deleteMany: vi.fn(),
 });
 
-/** Equality, `null` and `$in`, which is all the plugin's `where` clauses use so far. */
+/** The comparable value of a field: dates compare by time. */
+const comparable = (value: any) => (value instanceof Date ? value.getTime() : value);
+
+/** Equality, `null`, `$in`, `$lt` and `$lte`, which is all the plugin's `where` clauses use. */
 const matches = (row: Row, where: Row = {}) =>
   Object.entries(where).every(([key, value]) => {
     if (value === null) return row[key] === null || row[key] === undefined;
-    return value?.$in ? value.$in.includes(row[key]) : row[key] === value;
+    if (value?.$in) return value.$in.includes(row[key]);
+    // Like SQL, a missing value is never less than anything.
+    if (value?.$lt !== undefined) {
+      return row[key] != null && comparable(row[key]) < comparable(value.$lt);
+    }
+    if (value?.$lte !== undefined) {
+      return row[key] != null && comparable(row[key]) <= comparable(value.$lte);
+    }
+    return row[key] === value;
   });
 
 type Order = Record<string, 'asc' | 'desc'>;
@@ -156,7 +167,17 @@ export const makeStrapi = (options: FakeOptions = {}) => {
     },
   };
 
+  /** The values of the plugin store, by key. */
+  const storeValues = new Map<string, unknown>();
+  const store = vi.fn((_options: Row) => ({
+    get: vi.fn(async ({ key }: { key: string }) => storeValues.get(key) ?? null),
+    set: vi.fn(async ({ key, value }: { key: string; value: unknown }) => {
+      storeValues.set(key, value);
+    }),
+  }));
+
   const strapi = {
+    store,
     config: { get: vi.fn((path: string) => configValues[path]) },
     log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
     service: vi.fn((uid: string) => {
@@ -171,5 +192,5 @@ export const makeStrapi = (options: FakeOptions = {}) => {
     eventHub: { emit: vi.fn(async (_name: string, _payload?: unknown) => undefined) },
   } as any;
 
-  return { strapi, services, permission, query, tables, media };
+  return { strapi, services, permission, query, tables, media, storeValues };
 };
