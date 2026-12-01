@@ -114,7 +114,8 @@ interface SessionRow {
 interface Master {
   file: FileRow;
   probe: Probe;
-  sourceBytes: number;
+  /** Exact bytes only: `files.size` is in kB rounded to 0.01 and a worker checks the download. */
+  sourceBytes?: number;
   sourceName: string;
 }
 
@@ -352,7 +353,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     return {
       file,
       probe: report.probe,
-      sourceBytes: report.bytes || Math.round(file.size * 1000),
+      sourceBytes: report.bytes || undefined,
       sourceName: file.name,
     };
   };
@@ -521,7 +522,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       outputs,
       priority,
       sourceUrl: absoluteUrl(file.url, base ?? ''),
-      sourceBytes: Math.round(file.size * 1000),
+      // `files.size` is in kB rounded to 0.01: not exact enough for a worker's size check.
       sourceName: file.name,
     });
   };

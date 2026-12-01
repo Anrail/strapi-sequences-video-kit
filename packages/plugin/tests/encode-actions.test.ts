@@ -151,11 +151,12 @@ describe('encode update', () => {
     expect(context.tables.jobs[0].spec).toMatchObject({
       source: {
         url: 'https://api.example.com/uploads/master_0123456789.mov',
-        bytes: 1234567,
         name: 'master.mov',
       },
       common: { fps: 30 },
     });
+    // files.size is in kB rounded to 0.01: a byte count from it would fail a worker's size check.
+    expect(context.tables.jobs[0].spec.source).not.toHaveProperty('bytes');
   });
 
   it('uses the absolute URL of the server when server.url is empty', async () => {
@@ -418,7 +419,6 @@ describe('bulk encode', () => {
     );
     expect(context.tables.jobs[1].spec.source).toMatchObject({
       url: 'https://api.example.com/uploads/master_0123456789.mov',
-      bytes: 1234567,
     });
     expect(context.media.folder.deleteByIds).not.toHaveBeenCalled();
   });
