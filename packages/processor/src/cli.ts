@@ -1,12 +1,14 @@
-import { mkdir, readdir, readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { encodeJob as runEncodeJob } from './encode';
 import { CancelledError, ProbeError, SvkError } from './errors';
-import { ndjsonEmitter, type Emit } from './events';
+import { humanLine, ndjsonEmitter, type Emit } from './events';
 import { detectTools as findTools, probe as probeFile } from './ffmpeg/probe';
-import { PROTOCOL, validateJobSpec, type JobSpec, type NdjsonEvent } from './protocol';
+import { PROTOCOL, validateJobSpec, type JobSpec, type RunEvent } from './protocol';
 import { PROCESSOR_VERSION } from './version';
+import { runJob, type RunDeps } from './worker/run';
 
 export interface Io {
   out: { write(chunk: string): unknown };
@@ -14,7 +16,7 @@ export interface Io {
 }
 
 /** Replaced by tests. */
-export interface Deps {
+export interface Deps extends Pick<RunDeps, 'worker'> {
   encodeJob?: typeof runEncodeJob;
   detectTools?: typeof findTools;
   probe?: typeof probeFile;
@@ -26,7 +28,10 @@ const USAGE = `Usage: svk --version
        svk doctor [--json]
        svk probe <file> [--json]
        svk encode --spec <job.json> --out <dir> [--source <path>] [--progress ndjson]
+       svk run --job <id> [--server <url>] [--source <path>] [--json] [--token-file <path>]
 Global options: --ffmpeg <path>, --ffprobe <path>, --work-dir <dir>
+run reads the token from --token-file or SVK_TOKEN and the server from --server or SVK_SERVER.
+run exits 0 published, 1 retryable, 2 failed, 3 setup, 4 not claimable, 130 cancelled.
 `;
 
 const OPTIONS = {
@@ -36,6 +41,9 @@ const OPTIONS = {
   out: { type: 'string' },
   source: { type: 'string' },
   progress: { type: 'string' },
+  job: { type: 'string' },
+  server: { type: 'string' },
+  'token-file': { type: 'string' },
   ffmpeg: { type: 'string' },
   ffprobe: { type: 'string' },
   'work-dir': { type: 'string' },
@@ -47,6 +55,7 @@ const COMMANDS = {
   doctor: { options: ['json'], files: 0 },
   probe: { options: ['json'], files: 1 },
   encode: { options: ['spec', 'out', 'source', 'progress'], files: 0 },
+  run: { options: ['job', 'server', 'source', 'json', 'token-file'], files: 0 },
 };
 
 const parse = (argv: string[]) =>
@@ -65,6 +74,26 @@ interface Context {
 const usageError = (io: Io, message?: string): number => {
   io.err.write(message === undefined ? USAGE : `${message}\n${USAGE}`);
   return 2;
+};
+
+/** A usage error of `run`: exit 3, and with --json the summary line an agent reads. */
+const runUsageError = (io: Io, message: string, json: boolean, jobId = ''): number => {
+  if (json) {
+    const summary: RunEvent = {
+      event: 'summary',
+      ok: false,
+      exitCode: 3,
+      jobId,
+      status: 'setup-error',
+      message,
+      uploaded: { files: 0, sentParts: 0, skippedParts: 0 },
+    };
+    io.out.write(`${JSON.stringify(summary)}\n`);
+    io.err.write(`${message}\n`);
+  } else {
+    io.err.write(`${message}\n${USAGE}`);
+  }
+  return 3;
 };
 
 const doctor = async ({ values, io, deps, ffmpeg, ffprobe }: Context): Promise<number> => {
@@ -109,31 +138,6 @@ const probe = async (file: string, { values, io, deps, ffprobe }: Context): Prom
     if (!(error instanceof ProbeError)) throw error;
     io.err.write(`${error.message}\n`);
     return 2;
-  }
-};
-
-const humanLine = (event: NdjsonEvent): string => {
-  switch (event.event) {
-    case 'start':
-      return (
-        `job ${event.jobId}: ${event.outputs.join(', ')} ` +
-        `(processor ${event.processor}, ffmpeg ${event.ffmpeg})`
-      );
-    case 'probe':
-      return (
-        `source: ${event.width}x${event.height}, ${event.fps} fps, ` +
-        `${event.duration} s, ${event.frames} frames`
-      );
-    case 'progress':
-      return `${event.output} ${event.stage} ${event.percent}%`;
-    case 'output':
-      return `${event.output}: ${event.status}${event.reason ? ` (${event.reason})` : ''}`;
-    case 'log':
-      return `${event.level}: ${event.message}`;
-    case 'done':
-      return `done: ${event.status}`;
-    case 'error':
-      return `error: ${event.message}`;
   }
 };
 
@@ -228,6 +232,69 @@ const encode = async ({ values, io, deps, ffmpeg, ffprobe }: Context): Promise<n
   }
 };
 
+/** The token of `run`: the content of --token-file, else SVK_TOKEN; never an argument. */
+const readToken = async (file: string | undefined): Promise<string> => {
+  if (file === undefined) {
+    const token = (process.env.SVK_TOKEN ?? '').trim();
+    if (token === '') throw new Error('no API token: set SVK_TOKEN or pass --token-file <path>');
+    return token;
+  }
+  let mode: number;
+  let text: string;
+  try {
+    mode = (await stat(file)).mode;
+    text = await readFile(file, 'utf8');
+  } catch (error) {
+    throw new Error(`cannot read --token-file ${file}: ${(error as Error).message}`);
+  }
+  if (process.platform !== 'win32' && (mode & 0o077) !== 0) {
+    throw new Error(`--token-file ${file} can be read by others: run chmod 600 on it`);
+  }
+  if (text.trim() === '') throw new Error(`--token-file ${file} is empty`);
+  return text.trim();
+};
+
+const runCommand = async ({ values, io, deps, ffmpeg, ffprobe }: Context): Promise<number> => {
+  const json = values.json === true;
+  const job = values.job;
+  const fail = (message: string) => runUsageError(io, message, json, job);
+  if (job === undefined) return fail('run needs --job <id>');
+  if (!/^[1-9]\d{0,15}$/.test(job)) return fail('--job must be a positive integer');
+
+  const given = values.server || process.env.SVK_SERVER || '';
+  if (given === '') return fail('run needs --server <url> or SVK_SERVER');
+  let server: string;
+  try {
+    const url = new URL(given);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('protocol');
+    server = given.replace(/\/+$/, '');
+  } catch {
+    return fail('--server must be an http(s) URL such as https://cms.example.com');
+  }
+
+  let token: string;
+  try {
+    token = await readToken(values['token-file']);
+  } catch (error) {
+    return fail((error as Error).message);
+  }
+
+  return runJob(
+    {
+      job,
+      server,
+      token,
+      workDir: resolve(values['work-dir'] || join(homedir(), '.svk')),
+      source: values.source,
+      json,
+      ffmpeg,
+      ffprobe,
+    },
+    io,
+    deps
+  );
+};
+
 /** Entry point of the `svk` command. Resolves to the process exit code. */
 export async function main(
   argv: string[],
@@ -238,6 +305,11 @@ export async function main(
   try {
     parsed = parse(argv);
   } catch (error) {
+    // Without a strict parser, is the command `run`?
+    const loose = parseArgs({ args: argv, options: OPTIONS, strict: false, allowPositionals: true });
+    if (loose.positionals[0] === 'run') {
+      return runUsageError(io, (error as Error).message, loose.values.json === true);
+    }
     return usageError(io, (error as Error).message);
   }
 
@@ -252,8 +324,16 @@ export async function main(
   const command = COMMANDS[name as keyof typeof COMMANDS];
   const allowed = [...command.options, ...GLOBAL_OPTIONS];
   const extra = Object.keys(values).find((option) => !allowed.includes(option));
-  if (extra !== undefined) return usageError(io, `${name} does not take --${extra}`);
-  if (files.length !== command.files) return usageError(io);
+  const json = values.json === true;
+  if (extra !== undefined) {
+    const message = `${name} does not take --${extra}`;
+    return name === 'run' ? runUsageError(io, message, json, values.job) : usageError(io, message);
+  }
+  if (files.length !== command.files) {
+    return name === 'run'
+      ? runUsageError(io, `run does not take the argument '${files[0]}'`, json, values.job)
+      : usageError(io);
+  }
 
   const context: Context = {
     values,
@@ -265,6 +345,7 @@ export async function main(
   try {
     if (name === 'doctor') return await doctor(context);
     if (name === 'probe') return await probe(files[0]!, context);
+    if (name === 'run') return await runCommand(context);
     return await encode(context);
   } catch (error) {
     io.err.write(`${(error as Error).message}\n`);

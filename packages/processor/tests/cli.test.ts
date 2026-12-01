@@ -314,3 +314,55 @@ describe('svk encode', () => {
     expect([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]).toEqual(before);
   });
 });
+
+describe('svk run usage', () => {
+  it.each([
+    [['run', '--server', 'http://x'], '--job'],
+    [['run', '--job', '1'], '--server'],
+    [['run', '--job', 'abc', '--server', 'http://x'], '--job'],
+    [['run', '--job', '1', '--server', 'ftp://x'], '--server'],
+    [['run', '--job', '1', '--server', 'http://x', '--out', 'o'], '--out'],
+    [['run', 'extra', '--job', '1', '--server', 'http://x'], 'extra'],
+  ])('exits 3 with a message: %j', async (argv, mention) => {
+    const c = capture();
+    expect(await main(argv, c.io)).toBe(3);
+    expect(c.err.join('')).toContain(mention);
+  });
+
+  it('exits 3 and names SVK_TOKEN when there is no token', async () => {
+    vi.stubEnv('SVK_TOKEN', '');
+    const c = capture();
+    expect(await main(['run', '--job', '1', '--server', 'http://127.0.0.1:1'], c.io)).toBe(3);
+    expect(c.err.join('')).toContain('SVK_TOKEN');
+    vi.unstubAllEnvs();
+  });
+
+  it('rejects --token for run with exit 3', async () => {
+    const c = capture();
+    expect(await main(['run', '--job', '1', '--token', 'x'], c.io)).toBe(3);
+    expect(c.err.join('')).toContain("Unknown option '--token'");
+  });
+
+  it('prints one summary line on stdout with --json', async () => {
+    vi.stubEnv('SVK_TOKEN', '');
+    vi.stubEnv('SVK_SERVER', '');
+    const c = capture();
+    expect(await main(['run', '--job', '1', '--json'], c.io)).toBe(3);
+    const lines = c.out.join('').trim().split('\n');
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]!)).toMatchObject({
+      event: 'summary',
+      ok: false,
+      exitCode: 3,
+      jobId: '1',
+      status: 'setup-error',
+      uploaded: { files: 0, sentParts: 0, skippedParts: 0 },
+    });
+    vi.unstubAllEnvs();
+  });
+
+  it('keeps exit 2 for the other commands', async () => {
+    const c = capture();
+    expect(await main(['doctor', '--job', '1'], c.io)).toBe(2);
+  });
+});

@@ -108,3 +108,44 @@ export type NdjsonEvent =
   | { event: 'log'; level: string; message: string }
   | { event: 'done'; status: 'ok' | 'partial'; bundle: string }
   | { event: 'error'; message: string; retryable: boolean };
+
+/** What `svk run` ends with: the job's final status or why the run stopped (D21 item 9). */
+export type RunStatus =
+  | 'done'
+  | 'partial'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted'
+  | 'lease-lost'
+  | 'not-claimable'
+  | 'setup-error'
+  | 'retryable-error';
+
+export interface UploadTotals {
+  files: number;
+  sentParts: number;
+  skippedParts: number;
+}
+
+/** The lines of `svk run --json`: the encode events plus the worker's own. */
+export type RunEvent =
+  | NdjsonEvent
+  | { event: 'claim'; jobId: string; server: string; resumed: boolean }
+  | {
+      event: 'upload';
+      output: string;
+      name: string;
+      sentParts: number;
+      skippedParts: number;
+      totalParts: number;
+    }
+  | { event: 'publish'; status: string }
+  | {
+      event: 'summary';
+      ok: boolean;
+      exitCode: number;
+      jobId: string;
+      status: RunStatus;
+      message?: string;
+      uploaded: UploadTotals;
+    };
