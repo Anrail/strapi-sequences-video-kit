@@ -68,7 +68,8 @@ interface FileRow {
 
 export interface PublishInput {
   asset: { id: number };
-  job: { id: number; spec: JobSpec };
+  /** `startedAt` is when the current attempt began, which a resumed publish keeps. */
+  job: { id: number; spec: JobSpec; startedAt?: string | Date | null };
   /** Holds `<outputId>/<file>` for every output of the bundle. */
   bundleDir: string;
   bundle: Bundle;
@@ -104,6 +105,27 @@ const verifyFiles = async (dir: string, files: BundleFile[]) => {
       throw new Error(`the sha256 of ${name} does not match the bundle`);
     }
   }
+};
+
+/**
+ * Whether the asset serves this output as recorded after `startedAt`: a publish that is resumed
+ * after a restart has switched it already.
+ */
+const hasSwitched = (
+  { variants, common }: AssetRow,
+  output: Output,
+  startedAt: PublishInput['job']['startedAt']
+) => {
+  if (!startedAt) return false;
+  const since = new Date(startedAt).getTime();
+  const signature = signatureOf(output, common);
+  return (variants ?? []).some(
+    (variant) =>
+      variant.outputId === output.id &&
+      !variant.retiredAt &&
+      variant.signature === signature &&
+      Date.parse(variant.encodedAt) > since
+  );
 };
 
 /** Stores the outputs of a bundle in the Media Library and switches the asset to them. */
@@ -224,6 +246,8 @@ const publisher = ({ strapi }: { strapi: Core.Strapi }) => {
   ) => {
     const specOutput = job.spec.outputs.find((item) => item.id === output.id);
     if (!specOutput || !isSafeId(output.id)) throw new Error(`the job has no output ${output.id}`);
+    // Another revision of what is live would only retire it.
+    if (hasSwitched(await findAsset(assetId), specOutput, job.startedAt)) return;
     const files = output.files ?? [];
     const entryRole = ENTRY_ROLES[specOutput.type];
     const entry = files.find((file) => file.role === entryRole);
@@ -271,7 +295,10 @@ const publisher = ({ strapi }: { strapi: Core.Strapi }) => {
   };
 
   return {
-    /** Publishes every `ok` output on its own: a failed one leaves its live revision in place. */
+    /**
+     * Publishes every `ok` output on its own: a failed one leaves its live revision in place. One
+     * that has switched since the job started counts as published.
+     */
     async publish(input: PublishInput): Promise<PublishResult> {
       const { workDir } = getConfig(strapi);
       if (!workDir) throw conflict('workDir is not configured (set SVK_WORK_DIR)');

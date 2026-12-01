@@ -13,12 +13,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ASSET_UID } from '../server/src/constants';
 import { signatureOf } from '../server/src/core/signature';
+import sequenceController from '../server/src/controllers/sequence';
 import services from '../server/src/services';
+import cleanupService from '../server/src/services/cleanup';
 import publisherService from '../server/src/services/publisher';
+import runnerService from '../server/src/services/runner';
 import { makeStrapi, type Row } from './helpers/strapi';
 
 const TMP = resolve(__dirname, '..', '.tmp');
 const AF = '1920-h264';
+const NARROW = '1280-h264';
 const ASSET_FOLDER = 33;
 
 const OUTPUTS: Output[] = [
@@ -33,6 +37,15 @@ const OUTPUTS: Output[] = [
   },
   { id: 'poster', type: 'poster', time: 0 },
   { id: 'fallback', type: 'mp4', maxWidth: 720, crf: 26 },
+  {
+    id: NARROW,
+    type: 'af',
+    maxWidth: 1280,
+    codec: 'h264',
+    crf: 23,
+    gop: 12,
+    chunkBytes: 1048576,
+  },
 ];
 
 const MANIFEST = JSON.stringify({
@@ -90,15 +103,15 @@ const put = async (
 };
 
 /** The manifest comes first, so that the upload order cannot be that of the bundle. */
-const afOutput = async (manifest = MANIFEST): Promise<BundleOutput> => ({
-  id: AF,
+const afOutput = async (manifest = MANIFEST, id = AF): Promise<BundleOutput> => ({
+  id,
   type: 'af',
   status: 'ok',
   meta: META,
   files: [
-    await put(AF, 'manifest.json', 'af-manifest', manifest, ['c000.bin', 'c001.bin']),
-    await put(AF, 'c000.bin', 'chunk', 'chunk0'),
-    await put(AF, 'c001.bin', 'chunk', 'chunk-1'),
+    await put(id, 'manifest.json', 'af-manifest', manifest, ['c000.bin', 'c001.bin']),
+    await put(id, 'c000.bin', 'chunk', 'chunk0'),
+    await put(id, 'c001.bin', 'chunk', 'chunk-1'),
   ],
 });
 
@@ -180,7 +193,7 @@ const setup = () => {
     return [row];
   });
 
-  const job = {
+  const job: { id: number; startedAt?: string | Date; spec: JobSpec } = {
     id: 81,
     spec: {
       protocol: 1,
@@ -199,8 +212,24 @@ const setup = () => {
     asset().variants.find((item: Row) => item.outputId === outputId && item.rev === rev);
   const fileIds = () => fake.tables.files.map((file) => file.id);
 
-  return { ...fake, uploads, asset, publish, variantOf, fileIds };
+  return { ...fake, service, job, uploads, asset, publish, variantOf, fileIds };
 };
+
+/** The revisions of an output that are not retired. */
+const liveRevs = (asset: Row, outputId: string): number[] =>
+  asset.variants
+    .filter((item: Row) => item.outputId === outputId && !item.retiredAt)
+    .map((item: Row) => item.rev);
+
+/** What the content API answers for the asset. */
+const contentApi = async (strapi: any) => {
+  const ctx = { params: { slug: 'about' }, status: 404, body: undefined as any };
+  await sequenceController({ strapi }).findOne(ctx);
+  return ctx.body;
+};
+
+const manifestUrlOf = (body: any, outputId: string): string =>
+  body.variants.find((item: Row) => item.id === outputId).manifestUrl;
 
 describe('publisher', () => {
   it('is registered as a service', () => {
@@ -486,4 +515,254 @@ describe('publisher', () => {
     expect(media.upload.upload).not.toHaveBeenCalled();
     expect(asset().variants).toEqual(VARIANTS);
   });
+});
+
+describe('a re-encode of a live output', () => {
+  it('serves r<n> until every file of r<n+1> is stored', async () => {
+    const { publish, media, asset, uploads, strapi } = setup();
+    const upload = media.upload.upload.getMockImplementation()!;
+    const during: unknown[] = [];
+    media.upload.upload.mockImplementation(async (input) => {
+      const rows = await upload(input);
+      // Looked at with this file stored, the last one of the output included.
+      const manifestUrl = manifestUrlOf(await contentApi(strapi), AF);
+      during.push({ live: liveRevs(asset(), AF), manifestUrl });
+      return rows;
+    });
+
+    await publish(bundleOf(await afOutput()));
+
+    const before = { live: [2], manifestUrl: 'https://cdn/1/old-12' };
+    expect(during).toEqual([before, before, before]);
+    expect(liveRevs(asset(), AF)).toEqual([3]);
+    const body = await contentApi(strapi);
+    expect(manifestUrlOf(body, AF)).toBe(uploads[2].row.url);
+    expect(body.variants.filter((item: Row) => item.id === AF)).toHaveLength(1);
+    expect(JSON.stringify(body)).not.toMatch(/old-1[12]/);
+  });
+
+  it('switches each output on its own, whatever happens to a later one', async () => {
+    const { publish, media, asset, variantOf, tables } = setup();
+    const upload = media.upload.upload.getMockImplementation()!;
+    const seen: number[][] = [];
+    media.upload.upload.mockImplementation(async (input) => {
+      if (input.files.filepath.includes(NARROW)) {
+        seen.push([...liveRevs(asset(), AF), ...liveRevs(asset(), NARROW)]);
+        if (input.data.fileInfo.name === 'c001.bin') throw new Error('upload refused');
+      }
+      return upload(input);
+    });
+
+    await expect(
+      publish(bundleOf(await afOutput(), await afOutput(MANIFEST, NARROW)))
+    ).resolves.toEqual({ published: [AF], failed: [{ id: NARROW, error: 'upload refused' }] });
+
+    expect(seen).toEqual([
+      [3, 5],
+      [3, 5],
+    ]);
+    expect(variantOf(AF, 2).retiredAt).toEqual(expect.any(String));
+    expect(liveRevs(asset(), AF)).toEqual([3]);
+    expect(variantOf(NARROW, 5)).toEqual(VARIANTS[2]);
+    expect(variantOf(NARROW, 6)).toBeUndefined();
+    expect(tables.folders.map((folder) => folder.name)).toEqual([`${AF}.r3`]);
+  });
+
+  it('keeps the retired revision until retiredTtlHours have passed', async () => {
+    const { publish, asset, variantOf, tables, strapi, uploads } = setup();
+    strapi.dirs = { app: { root: join(root, 'app') } };
+    await publish(bundleOf(await afOutput()));
+    await publish(bundleOf(await afOutput()));
+    const [earlier, current] = [variantOf(AF, 3), variantOf(AF, 4)];
+    const after = (hours: number) => new Date(Date.parse(earlier.retiredAt) + hours * 3600000);
+    const folderNames = () => tables.folders.map((folder) => folder.name);
+    const storedFiles = (folder: number) => tables.files.filter((file) => file.folder === folder);
+
+    await cleanupService({ strapi }).run({ now: after(23) });
+
+    expect(folderNames()).toEqual([`${AF}.r3`, `${AF}.r4`]);
+    expect(storedFiles(earlier.folderId)).toHaveLength(3);
+    expect(variantOf(AF, 3)).toEqual(earlier);
+
+    await cleanupService({ strapi }).run({ now: after(25) });
+
+    expect(folderNames()).toEqual([`${AF}.r4`]);
+    expect(storedFiles(earlier.folderId)).toEqual([]);
+    expect(storedFiles(current.folderId)).toHaveLength(3);
+    expect(variantOf(AF, 3)).toBeUndefined();
+    expect(liveRevs(asset(), AF)).toEqual([4]);
+    expect(manifestUrlOf(await contentApi(strapi), AF)).toBe(uploads[5].row.url);
+  });
+});
+
+describe('a publish resumed after a restart', () => {
+  const STARTED = '2026-12-01T12:00:00.000Z';
+  const LATER = '2026-12-01T12:05:00.000Z';
+
+  /** Revision 3 of the AF output, as the job that is resumed would have recorded it. */
+  const switched = (extra: Row = {}) =>
+    variant(AF, 3, [16], {
+      signature: signatureOf(OUTPUTS[0], { fps: 30 }),
+      encodedAt: LATER,
+      ...extra,
+    });
+
+  it.each([
+    ['a string', STARTED],
+    ['a date', new Date(STARTED)],
+  ])(
+    'skips an output that has switched since the job started, given as %s',
+    async (_case, startedAt) => {
+      const { publish, job, asset, media, query } = setup();
+      job.startedAt = startedAt;
+      asset().variants.push(switched());
+      const before = structuredClone(asset().variants);
+
+      await expect(publish(bundleOf(await afOutput()))).resolves.toEqual({
+        published: [AF],
+        failed: [],
+      });
+
+      expect(media.upload.upload).not.toHaveBeenCalled();
+      expect(media.folder.create).not.toHaveBeenCalled();
+      expect(query(ASSET_UID).update).not.toHaveBeenCalled();
+      expect(asset().variants).toEqual(before);
+    }
+  );
+
+  const others: [string, Row, string | undefined][] = [
+    ['was recorded before the job started', { encodedAt: '2026-12-01T11:59:59.999Z' }, STARTED],
+    ['has another signature', { signature: 'other' }, STARTED],
+    ['is retired', { retiredAt: LATER }, STARTED],
+    ['belongs to another output', { outputId: NARROW }, STARTED],
+    ['meets a job without a start time', {}, undefined],
+  ];
+
+  it.each(others)(
+    'publishes an output whose recorded variant %s',
+    async (_case, extra, startedAt) => {
+      const { publish, job, asset, media } = setup();
+      job.startedAt = startedAt;
+      asset().variants.push(switched(extra));
+
+      await expect(publish(bundleOf(await afOutput()))).resolves.toEqual({
+        published: [AF],
+        failed: [],
+      });
+
+      expect(media.upload.upload).toHaveBeenCalledTimes(3);
+      expect(media.folder.create).toHaveBeenCalledTimes(1);
+    }
+  );
+});
+
+describe('a job recovered while publishing', () => {
+  /** Leaves the job as a process leaves it that dies during publishing, its bundle complete. */
+  const interrupted = async (...outputs: (() => Promise<BundleOutput>)[]) => {
+    const context = setup();
+    bundleDir = join(workDir, 'jobs', '81', 'bundle');
+    const bundle = bundleOf();
+    for (const output of outputs) bundle.outputs.push(await output());
+    await promises.writeFile(join(bundleDir, 'bundle.json'), JSON.stringify(bundle));
+    context.job.startedAt = new Date(Date.now() - 60000).toISOString();
+    context.tables.jobs.push({
+      ...context.job,
+      assetId: 1,
+      status: 'publishing',
+      mode: 'server',
+      attempts: 0,
+      cancelRequested: false,
+    });
+    context.services.publisher = context.service;
+    /** What the next process does at its start. */
+    const recover = () => runnerService({ strapi: context.strapi }).recover();
+    const row = () => context.tables.jobs[0];
+    return { ...context, bundle, recover, row };
+  };
+  const narrowOutput = () => afOutput(MANIFEST, NARROW);
+
+  it('publishes only the outputs that had not switched', async () => {
+    const { publish, bundle, recover, row, media, asset, uploads, tables } = await interrupted(
+      () => afOutput(),
+      posterOutput,
+      narrowOutput
+    );
+    const upload = media.upload.upload.getMockImplementation()!;
+    let killed = false;
+    media.upload.upload.mockImplementation(async (input) => {
+      const { filepath } = input.files;
+      if (!killed && filepath.includes(NARROW) && input.data.fileInfo.name === 'c001.bin') {
+        killed = true;
+        // The process dies here: this upload never ends.
+        return new Promise<Row[]>(() => {});
+      }
+      return upload(input);
+    });
+    void publish(bundle);
+    await vi.waitFor(() => expect(killed).toBe(true));
+    const before = structuredClone(asset());
+    const stored = uploads.length;
+
+    await recover();
+
+    expect(row()).toMatchObject({ status: 'done', error: null });
+    expect(uploads.slice(stored).map((item) => item.name)).toEqual([
+      'c000.bin',
+      'c001.bin',
+      'manifest.json',
+    ]);
+    expect(liveRevs(asset(), AF)).toEqual([3]);
+    expect(liveRevs(asset(), 'poster')).toEqual([2]);
+    expect(liveRevs(asset(), NARROW)).toEqual([6]);
+    expect(asset().posterFileId).toBe(before.posterFileId);
+    expect(asset().status).toBe('ready');
+    // The folder of the killed attempt is the cleanup's to remove; no variant names it.
+    const referenced = new Set(asset().variants.map((item: Row) => item.folderId));
+    expect(
+      tables.folders.filter((folder) => referenced.has(folder.id)).map((folder) => folder.name)
+    ).toEqual([`${AF}.r3`, `${NARROW}.r6`]);
+  });
+
+  it('finishes without publishing when every output had switched', async () => {
+    const { publish, bundle, recover, row, media, asset } = await interrupted(
+      () => afOutput(),
+      posterOutput
+    );
+    await publish(bundle);
+    const before = structuredClone(asset().variants);
+    media.upload.upload.mockClear();
+    media.folder.create.mockClear();
+
+    await recover();
+
+    expect(row()).toMatchObject({ status: 'done', error: null });
+    expect(media.upload.upload).not.toHaveBeenCalled();
+    expect(media.folder.create).not.toHaveBeenCalled();
+    expect(asset().variants).toEqual(before);
+  });
+
+  it.each([
+    ['failed', []],
+    ['partial', [posterOutput]],
+  ])(
+    'ends as %s with the reason when an upload fails in the middle of an output',
+    async (status, others) => {
+      const { recover, row, media, asset, tables } = await interrupted(() => afOutput(), ...others);
+      const upload = media.upload.upload.getMockImplementation()!;
+      media.upload.upload.mockImplementationOnce(upload).mockImplementationOnce(async () => {
+        throw new Error('upload refused');
+      });
+
+      await recover();
+
+      expect(row()).toMatchObject({ status, error: `${AF}: upload refused` });
+      expect(asset().status).toBe('ready');
+      expect(liveRevs(asset(), AF)).toEqual([2]);
+      const folder = await media.folder.create.mock.results[0].value;
+      expect(folder.name).toBe(`${AF}.r3`);
+      expect(media.folder.deleteByIds).toHaveBeenCalledWith([folder.id]);
+      expect(tables.folders).toEqual([]);
+      expect(tables.files.filter((file) => file.folder === folder.id)).toEqual([]);
+    }
+  );
 });
