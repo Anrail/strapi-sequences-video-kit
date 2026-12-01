@@ -141,12 +141,16 @@ export const makeStrapi = (options: FakeOptions = {}) => {
         });
         return [file];
       }),
+      remove: vi.fn(async (file: Row): Promise<unknown> =>
+        query(FILE_UID).delete({ where: { id: file.id } })
+      ),
     },
     folder: {
       create: vi.fn(async ({ name, parent }: Row, _options?: Row): Promise<Row> =>
         query(FOLDER_UID).create({ data: { name, parent: parent ?? null } })
       ),
       deleteByIds: vi.fn(async (ids: number[]) => {
+        await query(FILE_UID).deleteMany({ where: { folder: { $in: ids } } });
         await query(FOLDER_UID).deleteMany({ where: { id: { $in: ids } } });
       }),
     },
