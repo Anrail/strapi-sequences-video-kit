@@ -1,0 +1,110 @@
+/** Protocol versions this package speaks (spec sections 7 and 8.2). */
+export const PROTOCOL = { min: 1, max: 1 } as const;
+
+/** Bumped only when the ffmpeg arguments of an output type change. */
+export const RECIPE_VERSION = 1;
+
+export interface AfOutput {
+  id: string;
+  type: 'af';
+  maxWidth: number;
+  codec: 'h264' | 'h265';
+  crf: number;
+  gop: number;
+  chunkBytes: number;
+}
+
+export interface PosterOutput {
+  id: string;
+  type: 'poster';
+  /** Seconds, default 0. */
+  time?: number;
+}
+
+export interface Mp4Output {
+  id: string;
+  type: 'mp4';
+  maxWidth: number;
+  crf: number;
+}
+
+export interface HlsOutput {
+  id: string;
+  type: 'hls';
+  ladder: { height: number; crf: number; maxrateKbps: number }[];
+  small: number;
+  audio: boolean;
+  maxFps: number;
+}
+
+export type Output = AfOutput | PosterOutput | Mp4Output | HlsOutput;
+
+export interface JobSpec {
+  protocol: number;
+  jobId: string;
+  kind: 'sequence' | 'stream';
+  source: { url?: string; bytes?: number; name?: string };
+  common?: { fps?: number };
+  outputs: Output[];
+  limits?: { threads?: number; nice?: number };
+}
+
+export interface Probe {
+  width: number;
+  height: number;
+  fps: number;
+  duration: number;
+  frames: number;
+  hasAudio: boolean;
+}
+
+export type FileRole =
+  'chunk' | 'media' | 'poster' | 'fallback' | 'af-manifest' | 'hls-playlist' | 'hls-master';
+
+export interface BundleFile {
+  name: string;
+  role: FileRole;
+  bytes: number;
+  sha256: string;
+  /** Names of files of the same output that this file points to. */
+  refs?: string[];
+}
+
+/** The named fields are set for `af` outputs. */
+export interface OutputMeta {
+  width?: number;
+  height?: number;
+  codec?: string;
+  fps?: number;
+  totalFrames?: number;
+  bytes?: number;
+  [key: string]: unknown;
+}
+
+export interface BundleOutput {
+  id: string;
+  type: Output['type'];
+  status: 'ok' | 'skipped' | 'failed';
+  reason?: string;
+  meta?: OutputMeta;
+  files?: BundleFile[];
+}
+
+export interface Bundle {
+  protocol: number;
+  jobId: string;
+  processor: string;
+  ffmpeg: string;
+  probe: Probe;
+  outputs: BundleOutput[];
+}
+
+/** One line of `--progress ndjson` output (spec section 6). */
+export type NdjsonEvent =
+  | { event: 'start'; jobId: string; outputs: string[]; processor: string; ffmpeg: string }
+  | ({ event: 'probe' } & Probe)
+  | { event: 'progress'; output: string; stage: 'encode' | 'pack'; percent: number; fps?: number }
+  | { event: 'output'; output: string; status: BundleOutput['status']; reason?: string }
+  | { event: 'log'; level: string; message: string }
+  | { event: 'done'; status: 'ok' | 'partial'; bundle: string }
+  | { event: 'error'; message: string; retryable: boolean };
