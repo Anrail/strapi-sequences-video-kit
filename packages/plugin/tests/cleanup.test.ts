@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import bootstrap from '../server/src/bootstrap';
-import { ASSET_UID, UPLOAD_SESSION_UID } from '../server/src/constants';
+import { ASSET_UID, JOB_UID, UPLOAD_SESSION_UID } from '../server/src/constants';
 import destroy from '../server/src/destroy';
 import services from '../server/src/services';
 import cleanupService from '../server/src/services/cleanup';
@@ -278,6 +278,110 @@ describe('retired revisions', () => {
     await run();
 
     expect(query(ASSET_UID).update).not.toHaveBeenCalled();
+  });
+});
+
+describe('orphan revision folders', () => {
+  const minutesAgo = (minutes: number) => hoursAgo(minutes / 60).toISOString();
+  const folder = (id: number, name: string, parent: number | null, minutes = 61) => ({
+    id,
+    name,
+    parent,
+    createdAt: minutesAgo(minutes),
+  });
+  const idsOf = (rows: Row[]) => rows.map((row) => row.id).sort((a, b) => a - b);
+
+  it('deletes an old one that no variant references and keeps the rest', async () => {
+    const { run, tables, media, strapi } = setup();
+    tables.assets.push({
+      id: 1,
+      folderId: 3,
+      variants: [{ outputId: '720-h264', rev: 1, folderId: 12 }, retired('1280-h264', 13, RECENT)],
+    });
+    tables.folders.push(
+      folder(2, 'Sequences', null),
+      folder(3, 'about', 2),
+      folder(11, '1920-h264.r2', 3),
+      folder(12, '720-h264.r1', 3),
+      folder(13, '1280-h264.r1', 3),
+      folder(14, '1920-h265.r1', 3, 10),
+      folder(15, 'misc', 3),
+      folder(16, '1920-h264.r2-old', 3),
+      folder(17, '1920-h264.r', 3),
+      // Not a child of an asset folder.
+      folder(18, '1920-h264.r2', 2)
+    );
+
+    await run();
+
+    expect(media.folder.deleteByIds.mock.calls).toEqual([[[11]]]);
+    expect(idsOf(tables.folders)).toEqual([2, 3, 12, 13, 14, 15, 16, 17, 18]);
+    expect(strapi.log.error).not.toHaveBeenCalled();
+  });
+
+  it.each(['queued', 'claimed', 'encoding', 'uploading', 'publishing'])(
+    'keeps one whose asset has a job that is %s',
+    async (status) => {
+      const { run, tables, media } = setup();
+      tables.assets.push({ id: 1, folderId: 3, variants: [] }, { id: 2, folderId: 4 });
+      tables.jobs.push({ id: 1, assetId: 1, status });
+      tables.folders.push(folder(11, '1920-h264.r2', 3), folder(21, '1920-h264.r2', 4));
+
+      await run();
+
+      expect(media.folder.deleteByIds.mock.calls).toEqual([[[21]]]);
+      expect(idsOf(tables.folders)).toEqual([11]);
+    }
+  );
+
+  it.each(['done', 'partial', 'failed', 'cancelled'])(
+    'deletes one whose asset has only a job that is %s',
+    async (status) => {
+      const { run, tables } = setup();
+      tables.assets.push({ id: 1, folderId: 3, variants: [] });
+      tables.jobs.push({ id: 1, assetId: 1, status });
+      tables.folders.push(folder(11, '1920-h264.r2', 3));
+
+      await run();
+
+      expect(tables.folders).toEqual([]);
+    }
+  );
+
+  it('keeps one that was published while the jobs were being read', async () => {
+    const { run, tables, query, media } = setup({ workDir: null });
+    tables.assets.push({ id: 1, folderId: 3, variants: [] });
+    tables.folders.push(folder(11, '1920-h264.r1', 3));
+    query(JOB_UID).findMany.mockImplementationOnce(async () => {
+      tables.assets[0].variants = [{ outputId: '1920-h264', rev: 1, folderId: 11 }];
+      return [];
+    });
+
+    await run();
+
+    expect(media.folder.deleteByIds).not.toHaveBeenCalled();
+  });
+
+  it('leaves the root folders alone for an asset without a folder', async () => {
+    const { run, tables, media } = setup();
+    tables.assets.push({ id: 1, folderId: null, variants: [] });
+    tables.folders.push(folder(11, '1920-h264.r2', null));
+
+    await run();
+
+    expect(media.folder.deleteByIds).not.toHaveBeenCalled();
+  });
+
+  it('logs a folder that cannot be deleted and goes on', async () => {
+    const { run, tables, media, strapi } = setup();
+    tables.assets.push({ id: 1, folderId: 3 }, { id: 2, folderId: 4 });
+    tables.folders.push(folder(11, '1920-h264.r2', 3), folder(21, '1920-h264.r2', 4));
+    media.folder.deleteByIds.mockRejectedValueOnce(new Error('provider down'));
+
+    await expect(run()).resolves.toBeUndefined();
+
+    expect(idsOf(tables.folders)).toEqual([11]);
+    expect(strapi.log.error).toHaveBeenCalledWith(expect.stringContaining('provider down'));
   });
 });
 

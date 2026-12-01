@@ -192,6 +192,57 @@ describe('create', () => {
     ]);
   });
 
+  it('creates each shared folder once for parallel calls', async () => {
+    const { service, tables } = setup();
+
+    await Promise.all([
+      service.create(create({ title: 'a' }), USER),
+      service.create(create({ title: 'b' }), USER),
+    ]);
+
+    expect(folderPaths(tables.folders).sort()).toEqual([
+      'Video Kit',
+      'Video Kit/Sequences',
+      'Video Kit/Sequences/a',
+      'Video Kit/Sequences/b',
+    ]);
+  });
+
+  it('gives parallel creates with the same title distinct slugs and folders', async () => {
+    const { service, tables } = setup();
+
+    const [first, second] = await Promise.all([
+      service.create(create({ title: 'Same' }), USER),
+      service.create(create({ title: 'Same' }), USER),
+    ]);
+
+    expect([first.slug, second.slug].sort()).toEqual(['same', 'same-2']);
+    expect(folderPaths(tables.folders).sort()).toEqual([
+      'Video Kit',
+      'Video Kit/Sequences',
+      'Video Kit/Sequences/same',
+      'Video Kit/Sequences/same-2',
+    ]);
+  });
+
+  it('goes on creating folders after a failed creation', async () => {
+    const { service, tables, media } = setup();
+    media.folder.create.mockRejectedValueOnce(new Error('database gone'));
+
+    const [first, second] = await Promise.allSettled([
+      service.create(create({ title: 'a' }), USER),
+      service.create(create({ title: 'b' }), USER),
+    ]);
+
+    expect(first).toMatchObject({ status: 'rejected', reason: { message: 'database gone' } });
+    expect(second.status).toBe('fulfilled');
+    expect(folderPaths(tables.folders)).toEqual([
+      'Video Kit',
+      'Video Kit/Sequences',
+      'Video Kit/Sequences/b',
+    ]);
+  });
+
   it('ignores a folder of the same name elsewhere', async () => {
     const { service, tables } = setup();
     tables.folders.push({ id: 1, name: 'Other', parent: null });
@@ -381,6 +432,34 @@ describe('list', () => {
       job: null,
     });
     expect(ready).toMatchObject({ id: 1, outdated: false, bytes: 2, job: null });
+  });
+
+  it('reports outdated only for an asset with a master', async () => {
+    const { service, tables } = setup();
+    const row = (id: number, sourceFileId: number | null) => ({
+      id,
+      kind: 'sequence',
+      title: `t${id}`,
+      slug: `s${id}`,
+      status: 'draft',
+      sourceFileId,
+      probe: sourceFileId ? PROBE : null,
+      common: sourceFileId ? { fps: 30 } : {},
+      variants: [],
+    });
+    tables.assets.push(row(1, null), row(2, 10));
+
+    const { results } = await service.list({});
+
+    expect(results.map(({ id, outdated }) => [id, outdated])).toEqual([
+      [2, true],
+      [1, false],
+    ]);
+    const draft = await service.get(1);
+    expect(draft.outdated).toBe(false);
+    // What would be encoded is still listed.
+    expect(draft.diff.missing).not.toEqual([]);
+    await expect(service.get(2)).resolves.toMatchObject({ outdated: true });
   });
 
   it('filters by kind and status and pages, newest first', async () => {

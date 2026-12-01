@@ -9,6 +9,11 @@ import { createStore } from '../core/upload-store';
 import { checkWorkDir as defaultCheckWorkDir } from '../core/workdir';
 
 const HOUR_MS = 3600000;
+const FOLDER_UID = 'plugin::upload.folder';
+/** The folder of one output revision, `<outputId>.r<n>` (spec 9.3). */
+const REVISION_FOLDER = /^[a-z0-9][a-z0-9-]*\.r\d+$/;
+/** A revision folder younger than this is never taken for an orphan. */
+const ORPHAN_AGE_MS = HOUR_MS;
 /** A session in one of these states expires when it is idle; one that is `storing` does not. */
 const EXPIRABLE_SESSIONS = ['open', 'assembled'];
 /** The states in which a session or a job still needs its directory. */
@@ -32,6 +37,12 @@ interface SessionRow {
   touchedAt: string | Date;
 }
 
+interface FolderRow {
+  id: number;
+  name: string;
+  createdAt: string | Date;
+}
+
 type Store = ReturnType<typeof createStore>;
 
 const isBefore = (date: string | Date, limit: number) => new Date(date).getTime() < limit;
@@ -41,11 +52,12 @@ interface Dependencies {
   checkWorkDir?: typeof defaultCheckWorkDir;
 }
 
-/** What is removed over time: idle uploads, leftover directories, old revisions (spec 10.5). */
+/** What is removed over time: idle uploads, leftovers, old revisions (spec 10.5). */
 const cleanup = ({ strapi, checkWorkDir = defaultCheckWorkDir }: Dependencies) => {
   const assets = () => strapi.db.query(ASSET_UID);
   const jobs = () => strapi.db.query(JOB_UID);
   const sessions = () => strapi.db.query(UPLOAD_SESSION_UID);
+  const folders = () => strapi.plugin('upload').service('folder');
 
   /** A failure is logged, so that the rest of the cleanup goes on. */
   const attempt = async (what: string, action: () => Promise<void>) => {
@@ -112,7 +124,7 @@ const cleanup = ({ strapi, checkWorkDir = defaultCheckWorkDir }: Dependencies) =
         const { folderId } = variant;
         // The asset folder holds the master: it is never deleted here.
         if (folderId && folderId !== asset.folderId) {
-          await strapi.plugin('upload').service('folder').deleteByIds([folderId]);
+          await folders().deleteByIds([folderId]);
         }
         removed.push(variant);
       });
@@ -129,6 +141,33 @@ const cleanup = ({ strapi, checkWorkDir = defaultCheckWorkDir }: Dependencies) =
       where: { id: asset.id },
       data: { variants: (current.variants ?? []).filter((variant) => !isRemoved(variant)) },
     });
+  };
+
+  /** Deletes the revision folders that an interrupted publish left behind. */
+  const removeOrphanFolders = async ({ id, folderId }: AssetRow, limit: number) => {
+    // `parent: null` would name the root folders.
+    if (!folderId) return;
+    // Listed before the jobs and the variants are read: a later publish creates another folder.
+    const children: FolderRow[] = await strapi.db
+      .query(FOLDER_UID)
+      .findMany({ where: { parent: folderId } });
+    const old = children.filter(
+      (folder) => REVISION_FOLDER.test(folder.name) && isBefore(folder.createdAt, limit)
+    );
+    if (old.length === 0) return;
+
+    // A job that has yet to finish may be publishing into one of them.
+    const unfinished = await jobs().findMany({
+      where: { assetId: id, status: { $in: UNFINISHED_JOBS } },
+    });
+    if (unfinished.length > 0) return;
+
+    // Read after the jobs: a job writes its variants before it finishes.
+    const asset: AssetRow | null = await assets().findOne({ where: { id } });
+    if (!asset) return;
+    const referenced = new Set((asset.variants ?? []).map((variant) => variant.folderId));
+    const orphans = old.map((folder) => folder.id).filter((item) => !referenced.has(item));
+    if (orphans.length > 0) await folders().deleteByIds(orphans);
   };
 
   return {
@@ -156,6 +195,12 @@ const cleanup = ({ strapi, checkWorkDir = defaultCheckWorkDir }: Dependencies) =
         const limit = now.getTime() - getConfig(strapi).retiredTtlHours * HOUR_MS;
         for (const asset of (await assets().findMany()) as AssetRow[]) {
           await attempt(`asset ${asset.id}`, () => removeRetired(asset, limit));
+        }
+      });
+      await attempt('orphan revision folders', async () => {
+        const limit = now.getTime() - ORPHAN_AGE_MS;
+        for (const asset of (await assets().findMany()) as AssetRow[]) {
+          await attempt(`folders of asset ${asset.id}`, () => removeOrphanFolders(asset, limit));
         }
       });
     },

@@ -29,6 +29,8 @@ const FOLDER_UID = 'plugin::upload.folder';
 /** A sequence is re-timed to this when its master is faster; streams use `streamMaxFps`. */
 const SEQUENCE_MAX_FPS = 30;
 const PROBE_TIMEOUT_MS = 120000;
+/** How long `remove` waits for a master that is being finalised. */
+const MASTER_WAIT_MS = 10 * 60 * 1000;
 const MAX_ERROR_LENGTH = 500;
 const MAX_TITLE_LENGTH = 200;
 const ACTIVE_JOB_STATUSES = ['queued', 'claimed', 'encoding', 'uploading', 'publishing'];
@@ -208,7 +210,8 @@ const diffOf = (asset: AssetRow, settings: Settings) => {
       stale: stale.map((output) => output.id),
       obsolete,
     },
-    outdated: missing.length > 0 || stale.length > 0,
+    // Without a master there is nothing to encode again.
+    outdated: Boolean(asset.sourceFileId) && (missing.length > 0 || stale.length > 0),
   };
 };
 
@@ -232,6 +235,10 @@ interface Dependencies {
 const assets = ({ strapi, execFile }: Dependencies) => {
   /** Assets whose files the plugin is deleting itself. */
   const deleting = new Set<number>();
+  /** The master finalisation under way of an asset; it never rejects. */
+  const finalising = new Map<number, Promise<void>>();
+  /** Settles when the last holder of the folder lock is done. */
+  let folderLock: Promise<unknown> = Promise.resolve();
 
   const rows = () => strapi.db.query(ASSET_UID);
   const jobs = () => strapi.db.query(JOB_UID);
@@ -260,6 +267,14 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       : [];
     const urls = new Map<unknown, string>(found.map((file) => [file.id, file.url]));
     return (id) => urls.get(id) ?? null;
+  };
+
+  /** One at a time, so that parallel calls do not each create a missing shared folder. */
+  const withFolderLock = <T>(action: () => Promise<T>): Promise<T> => {
+    const result = folderLock.then(action);
+    // A failure belongs to its caller and does not stop the next one.
+    folderLock = result.catch(() => {});
+    return result;
   };
 
   /** `Video Kit/<Sequences|Streams>/<slug>`; the two parents are shared (spec 9.3). */
@@ -375,6 +390,15 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     });
     if (!file) throw new Error('the upload plugin returned no file');
 
+    // The asset may have been deleted while the provider was storing the file.
+    const kept = await rows().findOne({ where: { id: asset.id } });
+    if (!kept || deleting.has(asset.id)) {
+      await upload('upload').remove(file);
+      await sessions().update({ where: { id: session.id }, data: { status: 'aborted' } });
+      await store.remove(key);
+      return;
+    }
+
     const job = await queueMaster(asset.id, asset.kind, {
       file,
       probe: report.probe,
@@ -402,6 +426,18 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     return count === 1 ? session : null;
   };
 
+  /** Waits for the master that is being finalised, but not for longer than `MASTER_WAIT_MS`. */
+  const waitForMaster = async (assetId: number) => {
+    let timeout: NodeJS.Timeout | undefined;
+    await Promise.race([
+      finalising.get(assetId),
+      new Promise<void>((done) => {
+        timeout = setTimeout(done, MASTER_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timeout);
+  };
+
   return {
     isDeleting: (assetId: number): boolean => deleting.has(assetId),
 
@@ -426,20 +462,26 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       const master =
         input.sourceFileId === undefined ? null : await libraryMaster(input.sourceFileId);
 
-      const slug = (input.slug as string) ?? (await uniqueSlug(slugify(title), slugExists));
-      const folderId = await createFolder(kind, slug, user);
-      const asset: AssetRow = await rows().create({
-        data: {
-          kind,
-          title,
-          slug,
-          status: 'draft',
-          folderId,
-          presetIds: presetIds ?? null,
-          overrides: overrides ?? {},
-          variants: [],
-          common: {},
-        },
+      // Slug choice, folder and row under one lock: parallel creates never take the same slug.
+      const asset: AssetRow = await withFolderLock(async () => {
+        if (input.slug !== undefined && (await slugExists(input.slug as string))) {
+          throw conflict(`the slug ${input.slug} is already used`);
+        }
+        const slug = (input.slug as string) ?? (await uniqueSlug(slugify(title), slugExists));
+        const folderId = await createFolder(kind, slug, user);
+        return rows().create({
+          data: {
+            kind,
+            title,
+            slug,
+            status: 'draft',
+            folderId,
+            presetIds: presetIds ?? null,
+            overrides: overrides ?? {},
+            variants: [],
+            common: {},
+          },
+        });
       });
       if (!master) return asset;
 
@@ -449,17 +491,22 @@ const assets = ({ strapi, execFile }: Dependencies) => {
 
     /** Runs in the background after the last part; it never throws. */
     async finaliseMaster(sessionId: number): Promise<void> {
-      const report = (error: unknown) =>
+      const report = (error: unknown): void => {
         logError(`upload ${sessionId} failed: ${(error as Error).message}`);
+      };
       try {
         const session = await claimAssembled(sessionId);
         if (!session) return;
-        try {
-          await storeMaster(session);
-        } catch (error) {
-          report(error);
-          await failMaster(session, (error as Error).message);
-        }
+        const work = storeMaster(session)
+          .catch(async (error: Error) => {
+            report(error);
+            await failMaster(session, error.message);
+          })
+          .catch(report);
+        // Registered before anything else is awaited, so that `remove` can wait for it.
+        finalising.set(session.assetId, work);
+        await work;
+        if (finalising.get(session.assetId) === work) finalising.delete(session.assetId);
       } catch (error) {
         report(error);
       }
@@ -606,13 +653,16 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     async remove(id: number): Promise<void> {
       const asset = await findAsset(id);
       const where = { assetId: asset.id };
-      const own: JobRow[] = await jobs().findMany({ where });
-      for (const job of own) {
-        if (ACTIVE_JOB_STATUSES.includes(job.status)) await runner().cancel(job.id);
-      }
 
       deleting.add(asset.id);
       try {
+        // A master that the provider is still storing would arrive after its folder is gone.
+        await waitForMaster(asset.id);
+        // Read after the wait: the finalisation may just have queued a job.
+        const own: JobRow[] = await jobs().findMany({ where });
+        for (const job of own) {
+          if (ACTIVE_JOB_STATUSES.includes(job.status)) await runner().cancel(job.id);
+        }
         if (asset.folderId) await upload('folder').deleteByIds([asset.folderId]);
 
         const { workDir } = getConfig(strapi);

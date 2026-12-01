@@ -377,6 +377,159 @@ describe('finaliseMaster', () => {
   });
 });
 
+describe('remove while the master is being stored', () => {
+  const TEN_MINUTES = 10 * 60 * 1000;
+
+  /** Lets what does not wait for a gate run to its end. */
+  const settle = () => new Promise((done) => setImmediate(() => setTimeout(done, 50)));
+
+  const gate = () => {
+    let open!: () => void;
+    const closed = new Promise<void>((done) => {
+      open = done;
+    });
+    return { open, closed };
+  };
+
+  /** An asset whose master the provider is still storing. */
+  const storing = async () => {
+    const context = setup();
+    await assembled(context.tables);
+    context.tables.folders.push({ id: 33, name: 'about', parent: null });
+    const provider = gate();
+    const upload = context.media.upload.upload.getMockImplementation()!;
+    context.media.upload.upload.mockImplementationOnce(async (input) => {
+      await provider.closed;
+      return upload(input);
+    });
+    const finalised = context.service.finaliseMaster(5);
+    await vi.waitFor(() => expect(context.media.upload.upload).toHaveBeenCalled());
+    return { ...context, provider, finalised };
+  };
+
+  it('waits for the upload and leaves nothing in storage', async () => {
+    const { service, tables, media, provider, finalised, strapi } = await storing();
+
+    const removed = service.remove(1);
+    await settle();
+
+    expect(media.folder.deleteByIds).not.toHaveBeenCalled();
+    expect(tables.assets).toHaveLength(1);
+
+    provider.open();
+    await Promise.all([finalised, removed]);
+
+    expect(media.upload.remove).toHaveBeenCalledTimes(1);
+    expect(media.upload.remove.mock.invocationCallOrder[0]).toBeLessThan(
+      media.folder.deleteByIds.mock.invocationCallOrder[0]
+    );
+    expect(tables.files).toEqual([]);
+    expect(tables.folders).toEqual([]);
+    expect(tables.assets).toEqual([]);
+    expect(tables.sessions).toEqual([]);
+    expect(tables.jobs).toEqual([]);
+    expect(await store().exists('5')).toBe(false);
+    expect(strapi.log.error).not.toHaveBeenCalled();
+  });
+
+  it('goes on after 10 minutes, and the late upload is removed', async () => {
+    const { service, tables, media, provider, finalised } = await storing();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const removed = service.remove(1);
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES - 1);
+
+      expect(media.folder.deleteByIds).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      await removed;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(tables.assets).toEqual([]);
+
+    provider.open();
+    await finalised;
+
+    expect(media.upload.remove).toHaveBeenCalledTimes(1);
+    expect(tables.files).toEqual([]);
+    expect(tables.jobs).toEqual([]);
+  });
+
+  it('cancels and removes the job that the finalisation was already queueing', async () => {
+    const context = setup();
+    const { service, tables, media } = context;
+    await assembled(tables);
+    const runner = context.services.runner as ReturnType<typeof runnerService>;
+    const queueing = gate();
+    const enqueue = runner.enqueue;
+    const enqueued = vi.spyOn(runner, 'enqueue').mockImplementationOnce(async (input) => {
+      await queueing.closed;
+      return enqueue(input);
+    });
+    const cancel = vi.spyOn(runner, 'cancel');
+    const finalised = service.finaliseMaster(5);
+    await vi.waitFor(() => expect(enqueued).toHaveBeenCalled());
+
+    const removed = service.remove(1);
+    await settle();
+
+    expect(media.folder.deleteByIds).not.toHaveBeenCalled();
+
+    queueing.open();
+    await Promise.all([finalised, removed]);
+
+    expect(cancel).toHaveBeenCalledWith(1);
+    expect(tables.jobs).toEqual([]);
+    expect(tables.files).toEqual([]);
+    expect(await exists(join(workDir, 'jobs', '1'))).toBe(false);
+  });
+
+  /** What a discarded master leaves: no file, an aborted session and no job. */
+  const expectDiscarded = ({ tables, media }: ReturnType<typeof setup>) => {
+    expect(media.upload.upload).toHaveBeenCalledTimes(1);
+    expect(media.upload.remove).toHaveBeenCalledWith(
+      expect.objectContaining({ url: '/uploads/master.mov' })
+    );
+    expect(tables.files).toEqual([]);
+    expect(tables.sessions[0].status).toBe('aborted');
+    expect(tables.jobs).toEqual([]);
+  };
+
+  it('removes the stored master of an asset that is being deleted', async () => {
+    const context = setup();
+    const { service, tables, media } = context;
+    await assembled(tables);
+    const folder = gate();
+    media.folder.deleteByIds.mockImplementationOnce(async () => folder.closed);
+    const removed = service.remove(1);
+    await vi.waitFor(() => expect(media.folder.deleteByIds).toHaveBeenCalled());
+
+    await service.finaliseMaster(5);
+
+    expectDiscarded(context);
+    expect(await store().exists('5')).toBe(false);
+
+    folder.open();
+    await removed;
+  });
+
+  it('removes the stored master of an asset that has no row any more', async () => {
+    const context = setup();
+    const { service, tables, media } = context;
+    await assembled(tables);
+    const upload = media.upload.upload.getMockImplementation()!;
+    media.upload.upload.mockImplementationOnce(async (input) => {
+      tables.assets.splice(0);
+      return upload(input);
+    });
+
+    await service.finaliseMaster(5);
+
+    expectDiscarded(context);
+  });
+});
+
 describe('create with a Media Library file', () => {
   const input = { kind: 'sequence', title: 'About', sourceFileId: 8 };
   const file = {
