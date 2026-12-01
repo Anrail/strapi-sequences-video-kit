@@ -29,14 +29,29 @@ const exitError = (code: number | string, extra: Record<string, unknown> = {}) =
 
 interface Setup {
   pluginConfig?: Partial<PluginConfig>;
+  serverUrl?: string;
+  /** The origin of the request the status is asked in. */
+  origin?: string;
   upload?: Record<string, unknown>;
   execFile?: ReturnType<typeof fakeExecFile>;
 }
 
-const setup = ({ pluginConfig, upload, execFile = fakeExecFile() }: Setup = {}) => {
-  const { strapi, services: registry, storeValues } = makeStrapi({
+const setup = ({
+  pluginConfig,
+  serverUrl,
+  origin,
+  upload,
+  execFile = fakeExecFile(),
+}: Setup = {}) => {
+  const {
+    strapi,
+    services: registry,
+    storeValues,
+  } = makeStrapi({
     pluginConfig: { processorCommand: ['node', 'svk.js'], ...pluginConfig },
+    serverUrl,
   });
+  if (origin) strapi.requestContext = { get: () => ({ request: { origin } }) };
   const get = strapi.config.get.getMockImplementation();
   strapi.config.get.mockImplementation((path: string) =>
     path === 'plugin::upload' ? upload : get(path)
@@ -104,7 +119,23 @@ describe('status service', () => {
       maxMasterBytes: 4294967296,
       provider: 'uni-storage',
       lastWorker: null,
+      serverUrl: '',
     });
+  });
+
+  it('answers server.url as the address for the worker, without a trailing slash', async () => {
+    const { service } = setup({
+      serverUrl: 'https://cms.example.com/',
+      origin: 'http://localhost:1337',
+    });
+
+    expect((await service.status()).serverUrl).toBe('https://cms.example.com');
+  });
+
+  it('falls back to the origin of the request when server.url is empty', async () => {
+    const { service } = setup({ serverUrl: '', origin: 'http://localhost:1337' });
+
+    expect((await service.status()).serverUrl).toBe('http://localhost:1337');
   });
 
   it('returns the last worker of the plugin store', async () => {
@@ -286,7 +317,11 @@ describe('status service', () => {
   });
 
   it('runs the real processor command by default', async () => {
-    const { strapi, services: registry, storeValues } = makeStrapi({
+    const {
+      strapi,
+      services: registry,
+      storeValues,
+    } = makeStrapi({
       pluginConfig: { processorCommand: [process.execPath, join(__dirname, 'no-such-svk.js')] },
     });
     strapi.dirs = { app: { root: resolve(__dirname, '..') } };

@@ -46,10 +46,10 @@ describe('statusTone', () => {
     ['draft', 'neutral'],
     ['uploading', 'secondary'],
     ['queued', 'secondary'],
-    ['processing', 'primary'],
+    ['processing', 'secondary'],
     ['ready', 'success'],
     ['failed', 'danger'],
-    ['broken', 'warning'],
+    ['broken', 'danger'],
   ] as const)('shows %s as %s', (status, tone) => {
     expect(statusTone(status)).toBe(tone);
   });

@@ -4,11 +4,11 @@ import {
   Box,
   Button,
   Flex,
-  IconButton,
   ProgressBar,
+  TextButton,
   Typography,
 } from '@strapi/design-system';
-import { Duplicate } from '@strapi/icons';
+import { Question } from '@strapi/icons';
 import { useFetchClient, useNotification } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
 
@@ -16,6 +16,10 @@ import { errorMessage, jobCancelUrl, jobRetryUrl } from '../api';
 import type { Job } from '../api';
 import { DATE_TIME, canRetry, isJobActive, jobProgress, jobTone } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
+import { serverUrlOf } from '../utils/localCliGuide';
+import { CodeBox } from './CodeBox';
+import { ToneBadge } from './ToneBadge';
+import { LocalCliGuideModal } from './LocalCliGuide';
 
 interface Props {
   jobs: Job[];
@@ -33,6 +37,8 @@ export const JobsPanel = ({ jobs, canManage, onChanged }: Props) => {
   const { toggleNotification } = useNotification();
   /** The job whose action is running. */
   const [pending, setPending] = useState<number | null>(null);
+  /** The job whose guide is open, with the server address of its run command. */
+  const [guide, setGuide] = useState<{ jobId: number; serverUrl: string } | null>(null);
 
   const act = async (id: number, url: string) => {
     setPending(id);
@@ -44,18 +50,6 @@ export const JobsPanel = ({ jobs, canManage, onChanged }: Props) => {
     setPending(null);
     // After a failure too: the job may have changed meanwhile.
     onChanged();
-  };
-
-  const copy = async (value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      toggleNotification({
-        type: 'success',
-        message: t('copy.done', { name: t('jobs.runCommand') }),
-      });
-    } catch {
-      toggleNotification({ type: 'danger', message: t('copy.error') });
-    }
   };
 
   const dateOf = (value: string | null) => (value ? formatDate(value, DATE_TIME) : '—');
@@ -75,18 +69,17 @@ export const JobsPanel = ({ jobs, canManage, onChanged }: Props) => {
           <Box key={job.id} padding={4} borderColor="neutral200" hasRadius>
             <Flex direction="column" alignItems="stretch" gap={2}>
               <Flex justifyContent="space-between" gap={3} wrap="wrap">
-                <Flex gap={3}>
+                <Flex gap={2} wrap="wrap">
                   <Typography fontWeight="bold">
                     {t('jobs.name', { id: String(job.id) })}
                   </Typography>
-                  <Badge variant={jobTone(job.status)}>{status}</Badge>
-                  {job.mode && job.mode !== 'server' && (
-                    <Badge variant="neutral">{t(`mode.${job.mode}`)}</Badge>
-                  )}
+                  <ToneBadge tone={jobTone(job.status)}>{status}</ToneBadge>
+                  {job.mode && job.mode !== 'server' && <Badge>{t(`mode.${job.mode}`)}</Badge>}
                 </Flex>
                 {canManage && canRetry(job.status) && (
                   <Button
                     variant="secondary"
+                    size="S"
                     loading={pending === job.id}
                     disabled={pending !== null}
                     onClick={() => void act(job.id, jobRetryUrl(job.id))}
@@ -97,6 +90,7 @@ export const JobsPanel = ({ jobs, canManage, onChanged }: Props) => {
                 {canManage && active && (
                   <Button
                     variant="danger-light"
+                    size="S"
                     loading={pending === job.id}
                     disabled={pending !== null}
                     onClick={() => void act(job.id, jobCancelUrl(job.id))}
@@ -115,25 +109,23 @@ export const JobsPanel = ({ jobs, canManage, onChanged }: Props) => {
               </Typography>
               {job.runCommand && (
                 <Flex direction="column" alignItems="stretch" gap={1}>
-                  <Flex alignItems="flex-start" gap={3}>
-                    <Box flex="1" minWidth={0} padding={2} background="neutral100" hasRadius>
-                      <Typography
-                        textColor="neutral800"
-                        style={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}
-                      >
-                        {job.runCommand}
-                      </Typography>
-                    </Box>
-                    <IconButton
-                      label={t('copy.button', { name: t('jobs.runCommand') })}
-                      onClick={() => void copy(job.runCommand!)}
+                  <CodeBox name={t('jobs.runCommand')} value={job.runCommand} />
+                  <Flex justifyContent="space-between" alignItems="flex-start" gap={3} wrap="wrap">
+                    <Typography variant="pi" textColor="neutral600">
+                      {t('jobs.runHint')}
+                    </Typography>
+                    <TextButton
+                      startIcon={<Question />}
+                      onClick={() =>
+                        setGuide({
+                          jobId: job.id,
+                          serverUrl: serverUrlOf(job.runCommand!) ?? window.location.origin,
+                        })
+                      }
                     >
-                      <Duplicate />
-                    </IconButton>
+                      {t('jobs.howItWorks')}
+                    </TextButton>
                   </Flex>
-                  <Typography variant="pi" textColor="neutral600">
-                    {t('jobs.runHint')}
-                  </Typography>
                 </Flex>
               )}
               {active && (
@@ -175,6 +167,7 @@ export const JobsPanel = ({ jobs, canManage, onChanged }: Props) => {
           </Box>
         );
       })}
+      {guide && <LocalCliGuideModal {...guide} onClose={() => setGuide(null)} />}
     </Flex>
   );
 };

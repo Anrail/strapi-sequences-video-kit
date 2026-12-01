@@ -1,26 +1,18 @@
-import { Box, Flex, IconButton, Typography } from '@strapi/design-system';
-import { Duplicate } from '@strapi/icons';
-import { useNotification } from '@strapi/strapi/admin';
+import { Box, Flex, Typography } from '@strapi/design-system';
 import { useIntl } from 'react-intl';
 
 import type { AssetDetail } from '../api';
 import { variantLabel } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
-
-interface Row {
-  key: string;
-  label: string;
-  value: string;
-}
+import { CodeBox } from './CodeBox';
 
 /** What a developer pastes into a project, each with a copy button (spec 12.3). */
 export const CopyField = ({ copy }: { copy: AssetDetail['copy'] }) => {
   const { formatMessage } = useIntl();
   const t = (id: string, values?: Record<string, string>) =>
     formatMessage({ id: getTranslation(id) }, values);
-  const { toggleNotification } = useNotification();
 
-  const rows: Row[] = [
+  const rows = [
     { key: 'slug', label: t('copy.slug'), value: copy.slug },
     { key: 'apiUrl', label: t('copy.apiUrl'), value: copy.apiUrl },
     ...copy.entries.map(({ id, url }) => ({
@@ -31,47 +23,29 @@ export const CopyField = ({ copy }: { copy: AssetDetail['copy'] }) => {
     { key: 'snippet', label: t('copy.snippet'), value: copy.snippet },
   ];
 
-  const write = async ({ label, value }: Row) => {
-    try {
-      // Undefined outside a secure context, which ends up in the catch as well.
-      await navigator.clipboard.writeText(value);
-      toggleNotification({ type: 'success', message: t('copy.done', { name: label }) });
-    } catch {
-      toggleNotification({ type: 'danger', message: t('copy.error') });
-    }
-  };
-
   return (
-    <Flex direction="column" alignItems="stretch" gap={3}>
+    <Box
+      style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(40rem, 100%), 1fr))',
+        gap: '1.2rem 1.6rem',
+      }}
+    >
       {rows.map((row) => (
-        <Flex key={row.key} alignItems="flex-start" gap={3}>
-          <Box width="18rem" shrink={0}>
-            <Typography fontWeight="bold">{row.label}</Typography>
-          </Box>
-          <Box flex="1" minWidth={0} padding={2} background="neutral100" hasRadius>
-            {row.key === 'snippet' ? (
-              <Typography
-                tag="pre"
-                textColor="neutral800"
-                style={{
-                  fontFamily: 'monospace',
-                  whiteSpace: 'pre-wrap',
-                  overflowWrap: 'anywhere',
-                }}
-              >
-                {row.value}
-              </Typography>
-            ) : (
-              <Typography textColor="neutral800" style={{ overflowWrap: 'anywhere' }}>
-                {row.value}
-              </Typography>
-            )}
-          </Box>
-          <IconButton label={t('copy.button', { name: row.label })} onClick={() => void write(row)}>
-            <Duplicate />
-          </IconButton>
+        <Flex
+          key={row.key}
+          direction="column"
+          alignItems="stretch"
+          gap={1}
+          // The snippet may be long: it gets the whole row.
+          style={row.key === 'snippet' ? { gridColumn: '1 / -1' } : undefined}
+        >
+          <Typography variant="sigma" textColor="neutral600">
+            {row.label}
+          </Typography>
+          <CodeBox name={row.label} value={row.value} code={row.key === 'snippet'} />
         </Flex>
       ))}
-    </Flex>
+    </Box>
   );
 };

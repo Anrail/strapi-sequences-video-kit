@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Badge, Box, Button, Dialog, Flex, Link, Loader, Typography } from '@strapi/design-system';
+import { Box, Button, Dialog, Flex, Grid, Link, Loader, Typography } from '@strapi/design-system';
 import { ArrowLeft, Images, Trash } from '@strapi/icons';
 import { Layouts, Page, useFetchClient, useNotification, useRBAC } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
@@ -13,6 +13,7 @@ import { EncodeActions } from '../components/EncodeActions';
 import { JobsPanel } from '../components/JobsPanel';
 import { ScrubPreview } from '../components/ScrubPreview';
 import { ReplaceMaster } from '../components/ReplaceMaster';
+import { ToneBadge } from '../components/ToneBadge';
 import { VariantsTable } from '../components/VariantsTable';
 import { formatDimensions, isJobActive, statusTone } from '../utils/format';
 import { previewOptions } from '../utils/preview';
@@ -20,6 +21,12 @@ import { getTranslation } from '../utils/getTranslation';
 
 const POLL_MS = 3000;
 const PERMISSIONS = [{ action: ACTION_MANAGE, subject: null }];
+/** A grid item that stacks its panels at full width. */
+const COLUMN = {
+  direction: 'column',
+  alignItems: 'stretch',
+  justifyContent: 'flex-start',
+} as const;
 
 const useTranslate = () => {
   const { formatMessage } = useIntl();
@@ -27,69 +34,103 @@ const useTranslate = () => {
     formatMessage({ id: getTranslation(id) }, values);
 };
 
-const Panel = ({ title, children }: { title: string; children: ReactNode }) => (
-  <Box padding={6} background="neutral0" shadow="tableShadow" hasRadius>
+interface PanelProps {
+  title: string;
+  /** Next to the title. */
+  action?: ReactNode;
+  children: ReactNode;
+}
+
+const Panel = ({ title, action, children }: PanelProps) => (
+  <Box padding={5} background="neutral0" shadow="tableShadow" hasRadius>
     <Flex direction="column" alignItems="stretch" gap={4}>
-      <Typography variant="delta" tag="h2">
-        {title}
-      </Typography>
+      <Flex justifyContent="space-between" gap={3} wrap="wrap">
+        <Typography variant="delta" tag="h2">
+          {title}
+        </Typography>
+        {action}
+      </Flex>
       {children}
     </Flex>
   </Box>
 );
 
-/** The poster and the facts of the master. */
-const Master = ({ asset }: { asset: AssetDetail }) => {
+/** The master in one row: a thumbnail, its facts and, to the right, `action`. */
+const Master = ({ asset, action }: { asset: AssetDetail; action?: ReactNode }) => {
   const t = useTranslate();
   const { formatNumber } = useIntl();
   const { probe, posterUrl, noMaster } = asset;
   const decimal = (value: number) => formatNumber(value, { maximumFractionDigits: 2 });
 
-  const facts = [
-    { name: 'size', value: formatDimensions(probe?.width, probe?.height) },
-    { name: 'fps', value: probe ? decimal(probe.fps) : '—' },
-    {
-      name: 'duration',
-      value: probe ? t('asset.seconds', { seconds: decimal(probe.duration) }) : '—',
-    },
-  ];
+  const facts = probe
+    ? [
+        { name: 'resolution', value: formatDimensions(probe.width, probe.height) },
+        { name: 'fps', value: t('asset.fpsValue', { fps: decimal(probe.fps) }) },
+        { name: 'duration', value: t('asset.seconds', { seconds: decimal(probe.duration) }) },
+        { name: 'frames', value: formatNumber(probe.frames) },
+        { name: 'audio', value: t(probe.hasAudio ? 'asset.audio.yes' : 'asset.audio.no') },
+      ]
+    : [];
 
   return (
-    <Flex alignItems="flex-start" gap={6} wrap="wrap">
-      <Flex
-        justifyContent="center"
-        background="neutral150"
-        width="32rem"
-        height="18rem"
-        overflow="hidden"
-        hasRadius
-      >
-        {posterUrl ? (
-          <img
-            src={posterUrl}
-            alt={t('asset.poster')}
-            style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-          />
-        ) : (
-          <Images role="img" aria-label={t('asset.noPoster')} width="3.2rem" height="3.2rem" />
-        )}
-      </Flex>
-      <Flex direction="column" alignItems="flex-start" gap={3}>
-        {facts.map(({ name, value }) => (
-          <Flex key={name} gap={3}>
-            <Box width="12rem">
-              <Typography fontWeight="bold">{t(`asset.${name}`)}</Typography>
-            </Box>
-            <Typography>{value}</Typography>
+    <Box
+      paddingTop={4}
+      paddingBottom={4}
+      paddingLeft={5}
+      paddingRight={5}
+      background="neutral0"
+      shadow="tableShadow"
+      hasRadius
+    >
+      <Flex direction="column" alignItems="stretch" gap={3}>
+        <Flex gap={5} wrap="wrap">
+          <Flex
+            justifyContent="center"
+            shrink={0}
+            background="neutral150"
+            color="neutral500"
+            width="9.6rem"
+            height="5.4rem"
+            overflow="hidden"
+            hasRadius
+          >
+            {posterUrl ? (
+              <img
+                src={posterUrl}
+                alt={t('asset.poster')}
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            ) : (
+              <Images role="img" aria-label={t('asset.noPoster')} width="2.4rem" height="2.4rem" />
+            )}
           </Flex>
-        ))}
+          <Flex direction="column" alignItems="flex-start" gap={1}>
+            <Typography variant="sigma" textColor="neutral600" tag="h2">
+              {t('asset.master')}
+            </Typography>
+            <Typography textColor="neutral600">{asset.slug}</Typography>
+          </Flex>
+          <Flex tag="dl" gap={6} wrap="wrap" flex="1" style={{ margin: 0 }}>
+            {facts.map(({ name, value }) => (
+              <Flex key={name} direction="column" alignItems="flex-start" gap={1}>
+                <Typography variant="sigma" textColor="neutral600" tag="dt">
+                  {t(`asset.${name}`)}
+                </Typography>
+                <Typography fontWeight="bold" tag="dd" style={{ margin: 0 }}>
+                  {value}
+                </Typography>
+              </Flex>
+            ))}
+          </Flex>
+          {action}
+        </Flex>
         {noMaster && (
           <Typography textColor="warning700" role="alert">
             {t('asset.noMaster')}
           </Typography>
         )}
       </Flex>
-    </Flex>
+    </Box>
   );
 };
 
@@ -187,8 +228,23 @@ const AssetPage = () => {
     };
   }, [get, id, fallback, version]);
 
+  const reload = () => setVersion((value) => value + 1);
   const preview = useMemo(() => previewOptions(asset?.variants ?? []), [asset?.variants]);
   const title = asset?.title ?? t('asset.title');
+  const jobsPanel = asset && (
+    <Panel title={t('jobs.title')}>
+      <JobsPanel
+        jobs={asset.jobs}
+        canManage={Boolean(allowedActions.canManage)}
+        onChanged={reload}
+      />
+    </Panel>
+  );
+  const copyPanel = asset && (
+    <Panel title={t('copy.title')}>
+      <CopyField copy={asset.copy} />
+    </Panel>
+  );
 
   return (
     <>
@@ -202,7 +258,9 @@ const AssetPage = () => {
             </Link>
           }
           secondaryAction={
-            asset && <Badge variant={statusTone(asset.status)}>{t(`status.${asset.status}`)}</Badge>
+            asset && (
+              <ToneBadge tone={statusTone(asset.status)}>{t(`status.${asset.status}`)}</ToneBadge>
+            )
           }
           primaryAction={
             asset &&
@@ -218,7 +276,7 @@ const AssetPage = () => {
           }
         />
         <Layouts.Content>
-          <Flex direction="column" alignItems="stretch" gap={6}>
+          <Flex direction="column" alignItems="stretch" gap={4}>
             {error && (
               <Typography textColor="danger600" role="alert">
                 {error}
@@ -231,43 +289,56 @@ const AssetPage = () => {
             )}
             {asset && (
               <>
-                <Panel title={t('asset.master')}>
-                  <Master asset={asset} />
-                  {allowedActions.canManage && (
-                    <Flex alignItems="flex-start">
+                <Master
+                  asset={asset}
+                  action={
+                    allowedActions.canManage && (
                       <ReplaceMaster
                         assetId={asset.id}
                         title={asset.title}
                         disabled={asset.jobs.some((job) => isJobActive(job.status))}
-                        onChanged={() => setVersion((value) => value + 1)}
+                        onChanged={reload}
                       />
-                    </Flex>
+                    )
+                  }
+                />
+                <Grid.Root gap={4}>
+                  {preview.length > 0 ? (
+                    <>
+                      <Grid.Item col={8} m={12} s={12} xs={12} {...COLUMN} gap={4}>
+                        <Panel title={t('preview.title')}>
+                          <ScrubPreview options={preview} posterUrl={asset.posterUrl} />
+                        </Panel>
+                        {copyPanel}
+                      </Grid.Item>
+                      <Grid.Item col={4} m={12} s={12} xs={12} {...COLUMN}>
+                        {jobsPanel}
+                      </Grid.Item>
+                    </>
+                  ) : (
+                    // Without a preview the two panels share the row.
+                    <>
+                      <Grid.Item col={6} s={12} xs={12} {...COLUMN}>
+                        {jobsPanel}
+                      </Grid.Item>
+                      <Grid.Item col={6} s={12} xs={12} {...COLUMN}>
+                        {copyPanel}
+                      </Grid.Item>
+                    </>
                   )}
-                </Panel>
-                {preview.length > 0 && (
-                  <Panel title={t('preview.title')}>
-                    <ScrubPreview options={preview} posterUrl={asset.posterUrl} />
-                  </Panel>
-                )}
-                <Panel title={t('variants.title')}>
-                  {allowedActions.canManage && (
-                    <EncodeActions
-                      asset={asset}
-                      onChanged={() => setVersion((value) => value + 1)}
-                    />
-                  )}
-                  <VariantsTable variants={asset.variants} diff={asset.diff} />
-                </Panel>
-                <Panel title={t('copy.title')}>
-                  <CopyField copy={asset.copy} />
-                </Panel>
-                <Panel title={t('jobs.title')}>
-                  <JobsPanel
-                    jobs={asset.jobs}
-                    canManage={Boolean(allowedActions.canManage)}
-                    onChanged={() => setVersion((value) => value + 1)}
-                  />
-                </Panel>
+                  <Grid.Item col={12} s={12} xs={12} {...COLUMN}>
+                    <Panel
+                      title={t('variants.title')}
+                      action={
+                        allowedActions.canManage && (
+                          <EncodeActions asset={asset} onChanged={reload} />
+                        )
+                      }
+                    >
+                      <VariantsTable variants={asset.variants} diff={asset.diff} />
+                    </Panel>
+                  </Grid.Item>
+                </Grid.Root>
                 {/* Not in the header, which mounts its actions anew when it turns sticky. */}
                 {allowedActions.canManage && (
                   <DeleteDialog asset={asset} open={confirming} onOpenChange={setConfirming} />

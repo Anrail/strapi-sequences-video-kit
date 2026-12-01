@@ -1,10 +1,11 @@
-import { Badge, Flex, Table, Tbody, Td, Th, Thead, Tr, Typography } from '@strapi/design-system';
+import { Flex, Table, Tbody, Td, Th, Thead, Tr, Typography } from '@strapi/design-system';
 import { useIntl } from 'react-intl';
 
 import type { Variant, VariantDiff } from '../api';
 import { DATE_TIME, formatBytes, formatDimensions, variantRows } from '../utils/format';
 import type { VariantMark } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
+import { ToneBadge } from './ToneBadge';
 
 const COLUMNS = [
   'id',
@@ -82,9 +83,9 @@ export const VariantsTable = ({ variants, diff }: Props) => {
               <Td>
                 <Flex gap={2}>
                   {marks.map((mark) => (
-                    <Badge key={mark} variant={MARK_TONES[mark]}>
+                    <ToneBadge key={mark} tone={MARK_TONES[mark]}>
                       {t(`variants.mark.${mark}`)}
-                    </Badge>
+                    </ToneBadge>
                   ))}
                   {changed && <Typography textColor={color}>{reason(changed)}</Typography>}
                   {retiredAt && (

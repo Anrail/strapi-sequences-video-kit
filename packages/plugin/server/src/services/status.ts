@@ -57,6 +57,8 @@ export interface Status extends Doctor {
   maxMasterBytes: number;
   provider: string;
   lastWorker: LastWorker | null;
+  /** `server.url`, else the origin of the request: the `--server` of the worker's commands. */
+  serverUrl: string;
 }
 
 /** The JSON of `svk doctor --json` (spec 6). */
@@ -181,6 +183,10 @@ const status = ({ strapi, execFile = defaultExecFile, now = Date.now }: Dependen
           .catch(() => null),
       ]);
       const { protocol } = report.processor;
+      // The same choice as the run command of a job (`assets.get`).
+      const serverUrl =
+        (strapi.config.get('server.url') as string | undefined) ||
+        (strapi.requestContext?.get()?.request.origin ?? '');
 
       return {
         processorMode: settings.processorMode,
@@ -192,6 +198,7 @@ const status = ({ strapi, execFile = defaultExecFile, now = Date.now }: Dependen
         maxMasterBytes: config.maxMasterBytes,
         provider: upload?.provider || 'local',
         lastWorker,
+        serverUrl: serverUrl.replace(/\/+$/, ''),
       };
     },
   };

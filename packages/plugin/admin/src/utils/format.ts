@@ -16,10 +16,10 @@ const TONES: Record<AssetStatus, StatusTone> = {
   draft: 'neutral',
   uploading: 'secondary',
   queued: 'secondary',
-  processing: 'primary',
+  processing: 'secondary',
   ready: 'success',
   failed: 'danger',
-  broken: 'warning',
+  broken: 'danger',
 };
 
 const ACTIVE_STATUSES: AssetStatus[] = ['uploading', 'queued', 'processing'];

@@ -3,8 +3,14 @@ import type { Variant } from '../api';
 export interface PreviewOption {
   id: string;
   codec: 'h264' | 'h265';
+  /** The codec string of the manifest, such as `avc1.640028`. */
+  codecString: string;
+  /** The pixels of the encoded frames; 0 when the processor did not report them. */
   width: number;
+  height: number;
   totalFrames: number;
+  /** The weight of the variant's files; null when unknown. */
+  bytes: number | null;
   manifestUrl: string;
 }
 
@@ -21,15 +27,18 @@ export const previewOptions = (variants: Variant[]): PreviewOption[] =>
   variants
     .flatMap((variant): PreviewOption[] => {
       // Preset ids are free text: width and codec come from what the processor reported.
-      const { width, totalFrames, codec } = variant.meta ?? {};
+      const { width, height, totalFrames, codec } = variant.meta ?? {};
       const family = codecOf(codec);
       if (variant.retiredAt || !variant.entryUrl || !family) return [];
       return [
         {
           id: variant.outputId,
           codec: family,
+          codecString: String(codec),
           width: Number(width ?? 0),
+          height: Number(height ?? 0),
           totalFrames: Number(totalFrames ?? 0),
+          bytes: variant.bytes ?? null,
           manifestUrl: variant.entryUrl,
         },
       ];

@@ -52,6 +52,10 @@ Settings of the plugin; saving a different mode moves the queued jobs to it.
 
    `<base>` is `server.url`, or the address of the admin when it is not set.
 
+The admin explains the same steps with the address of your Strapi already filled in: in the
+plugin's Settings while this mode is selected, and behind "How does this work?" next to the command
+of a queued job.
+
 ### Run jobs with Claude Code
 
 A short instruction block for the project's `CLAUDE.md` lets Claude Code run the command above

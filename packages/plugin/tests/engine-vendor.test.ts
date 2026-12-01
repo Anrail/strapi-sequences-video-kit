@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  codecOrder,
-  hardwareAccelerationFor,
-  needsSoftwareH264,
-} from '../admin/src/player/codec';
+import { codecOrder, hardwareAccelerationFor, needsSoftwareH264 } from '../admin/src/player/codec';
 import { previewOptions } from '../admin/src/utils/preview';
 import type { Variant } from '../admin/src/api';
 
@@ -64,32 +60,36 @@ describe('previewOptions', () => {
       variant('640-h264', { entryUrl: null }),
       variant('stream-720'),
     ]);
-    expect(options.map(({ id }) => id)).toEqual([
-      '960-h264',
-      '960-h265',
-      '1920-h264',
-      '1920-h265',
-    ]);
+    expect(options.map(({ id }) => id)).toEqual(['960-h264', '960-h265', '1920-h264', '1920-h265']);
     expect(options[0]).toEqual({
       id: '960-h264',
       codec: 'h264',
+      codecString: 'avc1.640028',
       width: 960,
+      height: 0,
       totalFrames: 90,
+      bytes: null,
       manifestUrl: 'https://cdn.test/960-h264.json',
     });
   });
 
   it('reads width and codec from the variant, whatever the preset id', () => {
     const options = previewOptions([
-      variant('mobile-h264', { meta: { width: 720, totalFrames: 90, codec: 'avc1.640028' } }),
+      variant('mobile-h264', {
+        meta: { width: 720, height: 406, totalFrames: 90, codec: 'avc1.640028' },
+        bytes: 2048,
+      }),
       variant('poster', { meta: {} }),
     ]);
     expect(options).toEqual([
       {
         id: 'mobile-h264',
         codec: 'h264',
+        codecString: 'avc1.640028',
         width: 720,
+        height: 406,
         totalFrames: 90,
+        bytes: 2048,
         manifestUrl: 'https://cdn.test/mobile-h264.json',
       },
     ]);

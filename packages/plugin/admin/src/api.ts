@@ -231,6 +231,8 @@ export interface Status {
   maxMasterBytes: number;
   provider: string;
   lastWorker: { processorId: string; processor: string; at: string } | null;
+  /** The `--server` of the worker's commands. */
+  serverUrl: string;
 }
 
 export type ProcessorMode = 'server' | 'local-cli' | 'remote';

@@ -3,6 +3,7 @@ import type { ChangeEvent, ReactNode } from 'react';
 import {
   Box,
   Button,
+  Divider,
   Field,
   Flex,
   Loader,
@@ -19,11 +20,11 @@ import { getTranslation } from '../utils/getTranslation';
 import { AVAILABLE_MODES, toForm, toSettings, validateForm } from '../utils/settingsForm';
 import type { SettingsForm as FormState } from '../utils/settingsForm';
 import { ImpactDialog } from './ImpactDialog';
+import { LocalCliGuide, useServerUrl } from './LocalCliGuide';
 import { PresetsEditor } from './PresetsEditor';
 import { SnippetEditor } from './SnippetEditor';
 
 const MODES: ProcessorMode[] = ['server', 'local-cli', 'remote'];
-const HOWTO_STEPS = ['token', 'actions', 'secret', 'install', 'run'] as const;
 const SNIPPETS = ['sequence', 'stream'] as const;
 
 const useTranslate = () => {
@@ -42,6 +43,9 @@ const Panel = ({ title, children }: { title: string; children: ReactNode }) => (
     </Flex>
   </Box>
 );
+
+/** Asks the server for its address only while the guide is shown. */
+const ModeGuide = () => <LocalCliGuide serverUrl={useServerUrl()} />;
 
 interface TextFieldProps {
   name: string;
@@ -261,16 +265,13 @@ export const SettingsForm = ({ canEdit }: { canEdit: boolean }) => {
           {t('mode.switchNote')}
         </Typography>
         {form.processorMode === 'local-cli' && (
-          <Flex direction="column" alignItems="stretch" gap={2}>
-            <Typography fontWeight="bold">{t('mode.howto.title')}</Typography>
-            <ol style={{ margin: 0, paddingLeft: '1.5rem' }}>
-              {HOWTO_STEPS.map((step) => (
-                <li key={step}>
-                  <Typography>{t(`mode.howto.${step}`)}</Typography>
-                </li>
-              ))}
-            </ol>
-          </Flex>
+          <>
+            <Divider />
+            <Typography variant="delta" tag="h3">
+              {t('guide.title')}
+            </Typography>
+            <ModeGuide />
+          </>
         )}
       </Panel>
       {saveError && (

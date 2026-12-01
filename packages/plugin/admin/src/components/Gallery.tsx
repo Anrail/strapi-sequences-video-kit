@@ -10,6 +10,7 @@ import {
   Typography,
 } from '@strapi/design-system';
 import { Plus } from '@strapi/icons';
+import { EmptyDocuments } from '@strapi/icons/symbols';
 import { useFetchClient, useRBAC } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
 
@@ -35,7 +36,8 @@ interface Props {
 
 export const Gallery = ({ kind }: Props) => {
   const { formatMessage } = useIntl();
-  const t = (id: string) => formatMessage({ id: getTranslation(id) });
+  const t = (id: string, values?: Record<string, number>) =>
+    formatMessage({ id: getTranslation(id) }, values);
   const { get } = useFetchClient();
   const { allowedActions } = useRBAC(PERMISSIONS);
 
@@ -91,19 +93,26 @@ export const Gallery = ({ kind }: Props) => {
   return (
     <Flex direction="column" alignItems="stretch" gap={4}>
       <Flex justifyContent="space-between" gap={4}>
-        <Box width="20rem">
-          <SingleSelect
-            aria-label={t('gallery.filter')}
-            value={filter}
-            onChange={(value: string | number) => setFilter(value as Filter)}
-          >
-            {FILTERS.map((value) => (
-              <SingleSelectOption key={value} value={value}>
-                {t(`filter.${value}`)}
-              </SingleSelectOption>
-            ))}
-          </SingleSelect>
-        </Box>
+        <Flex gap={4}>
+          <Box width="20rem">
+            <SingleSelect
+              aria-label={t('gallery.filter')}
+              value={filter}
+              onChange={(value: string | number) => setFilter(value as Filter)}
+            >
+              {FILTERS.map((value) => (
+                <SingleSelectOption key={value} value={value}>
+                  {t(`filter.${value}`)}
+                </SingleSelectOption>
+              ))}
+            </SingleSelect>
+          </Box>
+          {rows && rows.length > 0 && (
+            <Typography textColor="neutral600">
+              {t('gallery.count', { count: rows.length })}
+            </Typography>
+          )}
+        </Flex>
         {allowedActions.canManage && (
           <Button startIcon={<Plus />} onClick={() => setCreating(true)}>
             {t('gallery.add')}
@@ -120,14 +129,34 @@ export const Gallery = ({ kind }: Props) => {
           <Loader>{t('gallery.loading')}</Loader>
         </Flex>
       )}
-      {rows?.length === 0 && (
-        <EmptyStateLayout content={t(filter === 'all' ? 'gallery.empty' : 'gallery.emptyFilter')} />
-      )}
+      {rows?.length === 0 &&
+        (filter === 'all' ? (
+          <EmptyStateLayout
+            icon={<EmptyDocuments width="16rem" />}
+            content={
+              allowedActions.canManage
+                ? `${t('gallery.empty')}. ${t('gallery.emptyHint')}`
+                : t('gallery.empty')
+            }
+            action={
+              allowedActions.canManage && (
+                <Button variant="secondary" startIcon={<Plus />} onClick={() => setCreating(true)}>
+                  {t('gallery.add')}
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <EmptyStateLayout
+            icon={<EmptyDocuments width="16rem" />}
+            content={t('gallery.emptyFilter')}
+          />
+        ))}
       {rows && rows.length > 0 && (
         <Box
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(24rem, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(32rem, 1fr))',
             gap: '1.6rem',
           }}
         >
