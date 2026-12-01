@@ -16,7 +16,7 @@ const RBAC_ACTIONS = [
 ];
 
 /** One warning when the working directory is unusable; never fails the boot. */
-const warnAboutWorkDir = async (strapi: Core.Strapi) => {
+const isWorkDirUsable = async (strapi: Core.Strapi): Promise<boolean> => {
   const warn = (reason?: string) =>
     strapi.log.warn(`[${PLUGIN_ID}] uploads and server mode are off: ${reason}`);
   try {
@@ -25,14 +25,27 @@ const warnAboutWorkDir = async (strapi: Core.Strapi) => {
       appRoot: strapi.dirs.app.root,
     });
     if (!check.ok) warn(check.reason);
+    return check.ok;
   } catch (error) {
     warn((error as Error).message);
+    return false;
+  }
+};
+
+/** Starts the job runner in `server` mode; never fails the boot. */
+const startRunner = async (strapi: Core.Strapi) => {
+  try {
+    const plugin = strapi.plugin(PLUGIN_ID);
+    const { processorMode } = await plugin.service('settings').get();
+    if (processorMode === 'server') await plugin.service('runner').start();
+  } catch (error) {
+    strapi.log.error(`[${PLUGIN_ID}] the job runner did not start: ${(error as Error).message}`);
   }
 };
 
 const bootstrap = async ({ strapi }: { strapi: Core.Strapi }) => {
   await strapi.service('admin::permission').actionProvider.registerMany(RBAC_ACTIONS);
-  await warnAboutWorkDir(strapi);
+  if (await isWorkDirUsable(strapi)) await startRunner(strapi);
 };
 
 export default bootstrap;
