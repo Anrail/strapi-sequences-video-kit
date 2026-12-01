@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { Badge, Box, Button, Flex, ProgressBar, Typography } from '@strapi/design-system';
+import {
+  Badge,
+  Box,
+  Button,
+  Flex,
+  IconButton,
+  ProgressBar,
+  Typography,
+} from '@strapi/design-system';
+import { Duplicate } from '@strapi/icons';
 import { useFetchClient, useNotification } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
 
@@ -37,6 +46,18 @@ export const JobsPanel = ({ jobs, canManage, onChanged }: Props) => {
     onChanged();
   };
 
+  const copy = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toggleNotification({
+        type: 'success',
+        message: t('copy.done', { name: t('jobs.runCommand') }),
+      });
+    } catch {
+      toggleNotification({ type: 'danger', message: t('copy.error') });
+    }
+  };
+
   const dateOf = (value: string | null) => (value ? formatDate(value, DATE_TIME) : '—');
 
   if (jobs.length === 0) {
@@ -59,6 +80,9 @@ export const JobsPanel = ({ jobs, canManage, onChanged }: Props) => {
                     {t('jobs.name', { id: String(job.id) })}
                   </Typography>
                   <Badge variant={jobTone(job.status)}>{status}</Badge>
+                  {job.mode && job.mode !== 'server' && (
+                    <Badge variant="neutral">{t(`mode.${job.mode}`)}</Badge>
+                  )}
                 </Flex>
                 {canManage && canRetry(job.status) && (
                   <Button
@@ -84,10 +108,34 @@ export const JobsPanel = ({ jobs, canManage, onChanged }: Props) => {
               <Typography variant="pi" textColor="neutral600">
                 {[
                   t('jobs.attempts', { count: job.attempts }),
+                  ...(job.claimedBy ? [t('jobs.claimedBy', { worker: job.claimedBy })] : []),
                   t('jobs.started', { date: dateOf(job.startedAt) }),
                   t('jobs.finished', { date: dateOf(job.finishedAt) }),
                 ].join(' · ')}
               </Typography>
+              {job.runCommand && (
+                <Flex direction="column" alignItems="stretch" gap={1}>
+                  <Flex alignItems="flex-start" gap={3}>
+                    <Box flex="1" minWidth={0} padding={2} background="neutral100" hasRadius>
+                      <Typography
+                        textColor="neutral800"
+                        style={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}
+                      >
+                        {job.runCommand}
+                      </Typography>
+                    </Box>
+                    <IconButton
+                      label={t('copy.button', { name: t('jobs.runCommand') })}
+                      onClick={() => void copy(job.runCommand!)}
+                    >
+                      <Duplicate />
+                    </IconButton>
+                  </Flex>
+                  <Typography variant="pi" textColor="neutral600">
+                    {t('jobs.runHint')}
+                  </Typography>
+                </Flex>
+              )}
               {active && (
                 <Flex direction="column" alignItems="stretch" gap={1}>
                   <ProgressBar value={percent} aria-label={t('jobs.progress')} />

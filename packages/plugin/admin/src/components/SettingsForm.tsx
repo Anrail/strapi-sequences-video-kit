@@ -16,15 +16,14 @@ import { useIntl } from 'react-intl';
 import { BULK_ENCODE_URL, SETTINGS_IMPACT_URL, SETTINGS_URL, errorMessage } from '../api';
 import type { BulkEncodeResult, Impact, ProcessorMode, Settings } from '../api';
 import { getTranslation } from '../utils/getTranslation';
-import { toForm, toSettings, validateForm } from '../utils/settingsForm';
+import { AVAILABLE_MODES, toForm, toSettings, validateForm } from '../utils/settingsForm';
 import type { SettingsForm as FormState } from '../utils/settingsForm';
 import { ImpactDialog } from './ImpactDialog';
 import { PresetsEditor } from './PresetsEditor';
 import { SnippetEditor } from './SnippetEditor';
 
 const MODES: ProcessorMode[] = ['server', 'local-cli', 'remote'];
-/** The modes this release can run. */
-const AVAILABLE_MODES: ProcessorMode[] = ['server'];
+const HOWTO_STEPS = ['token', 'actions', 'secret', 'install', 'run'] as const;
 const SNIPPETS = ['sequence', 'stream'] as const;
 
 const useTranslate = () => {
@@ -258,6 +257,21 @@ export const SettingsForm = ({ canEdit }: { canEdit: boolean }) => {
             );
           })}
         </Radio.Group>
+        <Typography variant="pi" textColor="neutral600">
+          {t('mode.switchNote')}
+        </Typography>
+        {form.processorMode === 'local-cli' && (
+          <Flex direction="column" alignItems="stretch" gap={2}>
+            <Typography fontWeight="bold">{t('mode.howto.title')}</Typography>
+            <ol style={{ margin: 0, paddingLeft: '1.5rem' }}>
+              {HOWTO_STEPS.map((step) => (
+                <li key={step}>
+                  <Typography>{t(`mode.howto.${step}`)}</Typography>
+                </li>
+              ))}
+            </ol>
+          </Flex>
+        )}
       </Panel>
       {saveError && (
         <Typography textColor="danger600" role="alert">

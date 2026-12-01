@@ -34,7 +34,7 @@ interface Setup {
 }
 
 const setup = ({ pluginConfig, upload, execFile = fakeExecFile() }: Setup = {}) => {
-  const { strapi, services: registry } = makeStrapi({
+  const { strapi, services: registry, storeValues } = makeStrapi({
     pluginConfig: { processorCommand: ['node', 'svk.js'], ...pluginConfig },
   });
   const get = strapi.config.get.getMockImplementation();
@@ -49,7 +49,7 @@ const setup = ({ pluginConfig, upload, execFile = fakeExecFile() }: Setup = {}) 
   const advance = (ms: number) => {
     time += ms;
   };
-  return { service, execFile, advance };
+  return { service, execFile, advance, storeValues };
 };
 
 describe('status service', () => {
@@ -103,7 +103,22 @@ describe('status service', () => {
       sizeLimit: 5000000000,
       maxMasterBytes: 4294967296,
       provider: 'uni-storage',
+      lastWorker: null,
     });
+  });
+
+  it('returns the last worker of the plugin store', async () => {
+    const { service, storeValues } = setup();
+    const worker = { processorId: 'dev-pc', processor: '0.1.0', at: '2026-12-01T10:00:00.000Z' };
+    storeValues.set('worker', worker);
+
+    expect((await service.status()).lastWorker).toEqual(worker);
+  });
+
+  it('returns a null lastWorker when none was recorded', async () => {
+    const { service } = setup();
+
+    expect((await service.status()).lastWorker).toBeNull();
   });
 
   it.each([[undefined], [{}]])(
@@ -256,7 +271,7 @@ describe('status service', () => {
   });
 
   it('runs the real processor command by default', async () => {
-    const { strapi, services: registry } = makeStrapi({
+    const { strapi, services: registry, storeValues } = makeStrapi({
       pluginConfig: { processorCommand: [process.execPath, join(__dirname, 'no-such-svk.js')] },
     });
     strapi.dirs = { app: { root: resolve(__dirname, '..') } };

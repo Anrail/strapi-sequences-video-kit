@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  AVAILABLE_MODES,
   addPreset,
   previewSnippet,
   toForm,
@@ -163,5 +164,13 @@ describe('previewSnippet', () => {
     expect(previewSnippet('stream', '{{apiUrl}}')).toBe(
       'https://example.com/api/sequences-video-kit/streams/about'
     );
+  });
+});
+
+describe('AVAILABLE_MODES', () => {
+  it('has server and local-cli, not remote', () => {
+    expect(AVAILABLE_MODES).toContain('server');
+    expect(AVAILABLE_MODES).toContain('local-cli');
+    expect(AVAILABLE_MODES).not.toContain('remote');
   });
 });

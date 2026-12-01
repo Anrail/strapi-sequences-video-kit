@@ -43,6 +43,12 @@ interface Doctor {
   encoders: Encoders;
 }
 
+export interface LastWorker {
+  processorId: string;
+  processor: string;
+  at: string;
+}
+
 export interface Status extends Doctor {
   processorMode: ProcessorMode;
   protocolOk: boolean;
@@ -50,6 +56,7 @@ export interface Status extends Doctor {
   sizeLimit: number;
   maxMasterBytes: number;
   provider: string;
+  lastWorker: LastWorker | null;
 }
 
 /** The JSON of `svk doctor --json` (spec 6). */
@@ -162,10 +169,16 @@ const status = ({ strapi, execFile = defaultExecFile, now = Date.now }: Dependen
       const config = getConfig(strapi);
       const upload = strapi.config.get('plugin::upload') as
         { sizeLimit?: number; provider?: string } | undefined;
-      const [settings, report, workDir] = await Promise.all([
+      const [settings, report, workDir, lastWorker] = await Promise.all([
         strapi.plugin(PLUGIN_ID).service('settings').get(),
         doctor(config),
         checkWorkDir({ workDir: config.workDir, appRoot: strapi.dirs.app.root }),
+        // Informational: a store that fails to read never fails the status.
+        strapi
+          .store({ type: 'plugin', name: PLUGIN_ID })
+          .get({ key: 'worker' })
+          .then((value: LastWorker | null) => value ?? null)
+          .catch(() => null),
       ]);
       const { protocol } = report.processor;
 
@@ -178,6 +191,7 @@ const status = ({ strapi, execFile = defaultExecFile, now = Date.now }: Dependen
         sizeLimit: upload?.sizeLimit ?? DEFAULT_SIZE_LIMIT,
         maxMasterBytes: config.maxMasterBytes,
         provider: upload?.provider || 'local',
+        lastWorker,
       };
     },
   };

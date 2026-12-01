@@ -600,6 +600,50 @@ describe('get', () => {
   });
 });
 
+describe('get: runCommand', () => {
+  const jobsOf = async (rows: Record<string, unknown>[], origin?: string, serverUrl?: string) => {
+    const { service, tables } = setup(serverUrl === undefined ? {} : { serverUrl });
+    seed(tables);
+    tables.jobs.push(...rows.map((row, i) => ({ id: i + 1, assetId: 1, ...row })));
+    const asset = await service.get(1, origin);
+    return new Map(asset.jobs.map((job: any) => [job.id, job]));
+  };
+
+  it('gives a queued and an active local-cli job the command, exactly', async () => {
+    const jobs = await jobsOf([
+      { status: 'queued', mode: 'local-cli' },
+      { status: 'encoding', mode: 'local-cli' },
+    ]);
+
+    expect(jobs.get(1)!.runCommand).toBe(
+      'svk run --server https://api.example.com --job 1 --json'
+    );
+    expect(jobs.get(2)!.runCommand).toBe(
+      'svk run --server https://api.example.com --job 2 --json'
+    );
+  });
+
+  it('gives no command to a server job or to a finished one', async () => {
+    const jobs = await jobsOf([
+      { status: 'queued', mode: 'server' },
+      { status: 'done', mode: 'local-cli' },
+    ]);
+
+    expect(jobs.get(1)).not.toHaveProperty('runCommand');
+    expect(jobs.get(2)).not.toHaveProperty('runCommand');
+  });
+
+  it('uses the origin when server.url is empty, without a trailing slash', async () => {
+    const jobs = await jobsOf(
+      [{ status: 'queued', mode: 'local-cli' }],
+      'http://localhost:1337/',
+      ''
+    );
+
+    expect(jobs.get(1)!.runCommand).toBe('svk run --server http://localhost:1337 --job 1 --json');
+  });
+});
+
 describe('update', () => {
   it('changes the title, the presets and the overrides', async () => {
     const { service, tables } = setup();

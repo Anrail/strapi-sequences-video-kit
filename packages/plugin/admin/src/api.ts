@@ -121,6 +121,8 @@ export interface Job extends ActiveJob {
   priority: number;
   attempts: number;
   claimedBy: string | null;
+  /** Only on a queued or active `local-cli` job. */
+  runCommand?: string;
   cancelRequested: boolean;
   logTail: string | null;
   error: string | null;
@@ -228,6 +230,7 @@ export interface Status {
   sizeLimit: number;
   maxMasterBytes: number;
   provider: string;
+  lastWorker: { processorId: string; processor: string; at: string } | null;
 }
 
 export type ProcessorMode = 'server' | 'local-cli' | 'remote';

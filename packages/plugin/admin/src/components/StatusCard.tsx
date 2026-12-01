@@ -6,7 +6,7 @@ import { useIntl } from 'react-intl';
 
 import { STATUS_URL, errorMessage } from '../api';
 import type { Status } from '../api';
-import { formatBytes } from '../utils/format';
+import { DATE_TIME, formatBytes } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
 
 const ENCODERS = ['libx264', 'libx265', 'aac'] as const;
@@ -21,7 +21,7 @@ interface Check {
   reason?: string;
 }
 
-const checksOf = (status: Status, t: Translate): Check[] => {
+const checksOf = (status: Status, t: Translate, time: (value: string) => string): Check[] => {
   const { processor, ffmpeg, ffprobe, encoders, workDir, sizeLimit, maxMasterBytes } = status;
   const { protocol } = processor;
   const missing = ENCODERS.filter((name) => !encoders[name]);
@@ -77,12 +77,24 @@ const checksOf = (status: Status, t: Translate): Check[] => {
     },
     { name: 'provider', ok: true, detail: status.provider },
     { name: 'processorMode', ok: true, detail: status.processorMode },
+    {
+      // Informational: never fails the card.
+      name: 'lastWorker',
+      ok: true,
+      detail: status.lastWorker
+        ? t('status.lastWorker', {
+            id: status.lastWorker.processorId,
+            version: status.lastWorker.processor,
+            time: time(status.lastWorker.at),
+          })
+        : t('status.noWorker'),
+    },
   ];
 };
 
 /** One row per check of `GET /status` (spec 12.1). */
 export const StatusCard = () => {
-  const { formatMessage } = useIntl();
+  const { formatMessage, formatDate } = useIntl();
   const t: Translate = (id, values) => formatMessage({ id: getTranslation(id) }, values);
   const { get } = useFetchClient();
 
@@ -117,7 +129,7 @@ export const StatusCard = () => {
         )}
         {!status && !error && <Loader small>{t('status.loading')}</Loader>}
         {status &&
-          checksOf(status, t).map(({ name, ok, detail, reason }) => {
+          checksOf(status, t, (value) => formatDate(value, DATE_TIME)).map(({ name, ok, detail, reason }) => {
             const Mark = ok ? CheckCircle : CrossCircle;
             return (
               <Flex key={name} alignItems="flex-start" gap={3}>

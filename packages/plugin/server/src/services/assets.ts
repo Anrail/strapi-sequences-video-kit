@@ -98,6 +98,7 @@ interface JobRow {
   assetId: number;
   status: string;
   progress?: unknown;
+  mode?: string | null;
   lease?: string | null;
 }
 
@@ -816,7 +817,14 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         fallbackUrl: urlOf(asset.fallbackFileId),
         sourceUrl,
         // A lease is the credential of a worker and never leaves the server.
-        jobs: latest.map(({ lease: _lease, ...job }) => job),
+        jobs: latest.map(({ lease: _lease, ...job }) =>
+          job.mode === 'local-cli' && ACTIVE_JOB_STATUSES.includes(job.status)
+            ? {
+                ...job,
+                runCommand: `svk run --server ${base.replace(/\/+$/, '')} --job ${job.id} --json`,
+              }
+            : job
+        ),
         copy,
       };
     },

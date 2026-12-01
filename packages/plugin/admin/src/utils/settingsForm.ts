@@ -1,5 +1,14 @@
-import type { AssetKind, CodecSettings, SequencePreset, Settings } from '../api';
+import type {
+  AssetKind,
+  CodecSettings,
+  ProcessorMode,
+  SequencePreset,
+  Settings,
+} from '../api';
 import { PLUGIN_ID } from '../pluginId';
+
+/** The modes this release can run. */
+export const AVAILABLE_MODES: ProcessorMode[] = ['server', 'local-cli'];
 
 /** The settings page edits numbers as text, so that a field can be empty or unfinished. */
 export interface CodecForm {
