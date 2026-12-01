@@ -1,6 +1,9 @@
-import type { AssetRow, AssetStatus } from '../api';
+import type { AssetRow, AssetStatus, Job, JobStatus, Variant, VariantDiff } from '../api';
 
 export type StatusTone = 'neutral' | 'secondary' | 'primary' | 'success' | 'danger' | 'warning';
+
+/** How `formatDate` of react-intl shows a point in time. */
+export const DATE_TIME = { dateStyle: 'medium', timeStyle: 'short' } as const;
 
 const KB = 1024;
 const UNITS = [
@@ -21,6 +24,36 @@ const TONES: Record<AssetStatus, StatusTone> = {
 
 const ACTIVE_STATUSES: AssetStatus[] = ['uploading', 'queued', 'processing'];
 
+const JOB_TONES: Record<JobStatus, StatusTone> = {
+  queued: 'secondary',
+  claimed: 'primary',
+  encoding: 'primary',
+  uploading: 'primary',
+  publishing: 'primary',
+  done: 'success',
+  partial: 'warning',
+  failed: 'danger',
+  cancelled: 'neutral',
+};
+
+const ACTIVE_JOB_STATUSES: JobStatus[] = [
+  'queued',
+  'claimed',
+  'encoding',
+  'uploading',
+  'publishing',
+];
+
+export type VariantMark = 'stale' | 'missing' | 'obsolete';
+
+export interface VariantRow {
+  key: string;
+  outputId: string;
+  /** Null for a missing output. */
+  variant: Variant | null;
+  marks: VariantMark[];
+}
+
 /** `0 B`, `1.0 KB`, `2.9 MB`, `1.20 GB`; 1024 based. */
 export const formatBytes = (bytes: number): string => {
   const scale = UNITS.find(({ size }) => bytes >= size);
@@ -36,3 +69,55 @@ export const statusTone = (status: AssetStatus): StatusTone => TONES[status];
 /** Whether the row can still change on its own, so the gallery keeps polling. */
 export const isActive = ({ status, job }: Pick<AssetRow, 'status' | 'job'>): boolean =>
   job !== null || ACTIVE_STATUSES.includes(status);
+
+/** The badge variant of a job status. */
+export const jobTone = (status: JobStatus): StatusTone => JOB_TONES[status];
+
+/** Whether the job is queued or running: it can be cancelled and will change on its own. */
+export const isJobActive = (status: JobStatus): boolean => ACTIVE_JOB_STATUSES.includes(status);
+
+export const canRetry = (status: JobStatus): boolean =>
+  status === 'failed' || status === 'cancelled';
+
+/** What the progress bar of an active job shows; the stage is null before the first report. */
+export const jobProgress = ({
+  status,
+  progress,
+}: Pick<Job, 'status' | 'progress'>): { percent: number; stage: string | null } => {
+  // A job that was queued again keeps the report of its earlier attempt.
+  const current = status === 'queued' ? null : progress;
+  return { percent: Math.round(current?.percent ?? 0), stage: current?.stage ?? null };
+};
+
+/** `1920x1080`, or a dash when either side is unknown. */
+export const formatDimensions = (width: unknown, height: unknown): string =>
+  typeof width === 'number' && typeof height === 'number' ? `${width}x${height}` : '—';
+
+/** The rows of the variants table: live variants, then missing outputs, then retired revisions. */
+export const variantRows = (variants: Variant[], diff: VariantDiff): VariantRow[] => {
+  const toRow = (variant: Variant, marks: VariantMark[]): VariantRow => ({
+    key: `${variant.outputId}.r${variant.rev}`,
+    outputId: variant.outputId,
+    variant,
+    marks,
+  });
+  const live = variants
+    .filter((variant) => !variant.retiredAt)
+    .map((variant) =>
+      toRow(
+        variant,
+        (['stale', 'obsolete'] as const).filter((mark) => diff[mark].includes(variant.outputId))
+      )
+    );
+  const missing = diff.missing.map((outputId): VariantRow => ({
+    key: `${outputId}.missing`,
+    outputId,
+    variant: null,
+    marks: ['missing'],
+  }));
+  const retired = variants
+    .filter((variant) => variant.retiredAt)
+    .map((variant) => toRow(variant, []));
+
+  return [...live, ...missing, ...retired];
+};

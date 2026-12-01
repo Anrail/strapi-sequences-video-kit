@@ -22,6 +22,17 @@ export type AssetKind = 'sequence' | 'stream';
 export type AssetStatus =
   'draft' | 'uploading' | 'queued' | 'processing' | 'ready' | 'failed' | 'broken';
 
+export type JobStatus =
+  | 'queued'
+  | 'claimed'
+  | 'encoding'
+  | 'uploading'
+  | 'publishing'
+  | 'done'
+  | 'partial'
+  | 'failed'
+  | 'cancelled';
+
 export interface JobProgress {
   output: string;
   stage: string;
@@ -94,6 +105,7 @@ export interface Variant {
 }
 
 export interface Job extends ActiveJob {
+  status: JobStatus;
   assetId: number;
   kind: AssetKind;
   mode: ProcessorMode | null;
@@ -106,6 +118,13 @@ export interface Job extends ActiveJob {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+}
+
+/** The live variants against the desired outputs, by output id. */
+export interface VariantDiff {
+  missing: string[];
+  stale: string[];
+  obsolete: string[];
 }
 
 /** `GET /assets/:id`. */
@@ -137,7 +156,7 @@ export interface AssetDetail {
     mode?: string;
   } | null;
   variants: Variant[];
-  diff: { missing: string[]; stale: string[]; obsolete: string[] };
+  diff: VariantDiff;
   outdated: boolean;
   noMaster: boolean;
   posterUrl: string | null;

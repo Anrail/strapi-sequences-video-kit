@@ -8,7 +8,7 @@ import { handle, type ResponseContext } from './respond';
 interface Context extends ResponseContext {
   params: Record<string, string>;
   query: Record<string, unknown>;
-  request: { body?: unknown };
+  request: { body?: unknown; origin?: string };
   state: { user?: { id: number } };
 }
 
@@ -59,7 +59,8 @@ const admin = ({ strapi }: { strapi: Core.Strapi }) => {
         201
       ),
 
-    getAsset: (ctx: Context) => respond(ctx, async () => service('assets').get(idOf(ctx))),
+    getAsset: (ctx: Context) =>
+      respond(ctx, async () => service('assets').get(idOf(ctx), ctx.request.origin ?? '')),
 
     updateAsset: (ctx: Context) =>
       respond(ctx, async () =>

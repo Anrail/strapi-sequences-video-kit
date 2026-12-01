@@ -103,7 +103,7 @@ describe('admin controller', () => {
     await controller.updateAsset(update);
     await controller.deleteAsset(remove);
 
-    expect(assets.get).toHaveBeenCalledWith(3);
+    expect(assets.get).toHaveBeenCalledWith(3, '');
     expect(get).toMatchObject({ status: 200, body: { data: { id: 3 } } });
     expect(assets.update).toHaveBeenCalledWith(3, { title: 'New' });
     expect(update).toMatchObject({ status: 200, body: { data: { id: 3, title: 'New' } } });

@@ -527,7 +527,8 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       return { results, pagination: { ...pagination, total: total as number } };
     },
 
-    async get(id: number) {
+    /** `origin` (the admin request's) stands in for an empty server.url in the copy values. */
+    async get(id: number, origin = '') {
       const asset = await findAsset(id);
       const variants = asset.variants ?? [];
       const [current, latest, urlOf] = await Promise.all([
@@ -551,7 +552,8 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       const sourceUrl = urlOf(asset.sourceFileId);
 
       const route = asset.kind === 'stream' ? 'streams' : 'sequences';
-      const apiUrl = absoluteUrl(`/api/${PLUGIN_ID}/${route}/${asset.slug}`, serverUrl());
+      const base = serverUrl() || origin;
+      const apiUrl = absoluteUrl(`/api/${PLUGIN_ID}/${route}/${asset.slug}`, base);
       const values: Record<string, string> = { slug: asset.slug, apiUrl, title: asset.title };
       const copy = {
         slug: asset.slug,
@@ -559,7 +561,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         entries: withUrls
           .filter((variant) => !variant.retiredAt && !PLAIN_OUTPUTS.includes(variant.outputId))
           .flatMap(({ outputId, entryUrl }) =>
-            entryUrl ? [{ id: outputId, url: absoluteUrl(entryUrl, serverUrl()) }] : []
+            entryUrl ? [{ id: outputId, url: absoluteUrl(entryUrl, base) }] : []
           ),
         // One pass: a value that holds a placeholder stays as it is.
         snippet: current.snippets[asset.kind].replace(
