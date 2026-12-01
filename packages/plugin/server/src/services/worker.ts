@@ -331,7 +331,9 @@ const worker = ({
 
       const job = await leased(id, lease);
       if ((FINAL as readonly string[]).includes(job.status)) {
-        return { cancel: false, leaseSeconds, status: job.status };
+        // The error says which outputs failed (partial) or why the job failed.
+        const error = (job as { error?: string | null }).error;
+        return { cancel: false, leaseSeconds, status: job.status, ...(error ? { error } : {}) };
       }
       // A publishing job belongs to the server's publish, which a cancel here would race.
       if (

@@ -525,6 +525,21 @@ describe('heartbeat', () => {
     expect(row).toEqual(before);
   });
 
+  it('gives the error of a final job, so the worker can say which outputs failed', async () => {
+    const ctx = setup();
+    const { row, lease } = await claimed(ctx);
+    Object.assign(row, { status: 'partial', error: '1920-h265: not stored' });
+
+    const { body } = await beat(ctx, lease, {});
+
+    expect(body).toEqual({
+      cancel: false,
+      leaseSeconds: 120,
+      status: 'partial',
+      error: '1920-h265: not stored',
+    });
+  });
+
   it('does not extend the lease of a publishing job', async () => {
     const ctx = setup();
     const { row, lease } = await claimed(ctx);

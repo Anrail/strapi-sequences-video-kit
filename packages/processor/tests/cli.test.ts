@@ -1,3 +1,4 @@
+import { createServer, type Server } from 'node:http';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -89,6 +90,8 @@ describe('svk doctor', () => {
       'ffprobe',
       'encoders',
       'node',
+      'ok',
+      'problems',
     ]);
     expect(report).toEqual({
       processor: '0.1.0',
@@ -97,6 +100,8 @@ describe('svk doctor', () => {
       ffprobe: '7.1',
       encoders: { libx264: true, libx265: false, aac: true },
       node: process.versions.node,
+      ok: true,
+      problems: [],
     });
   });
 
@@ -364,5 +369,185 @@ describe('svk run usage', () => {
   it('keeps exit 2 for the other commands', async () => {
     const c = capture();
     expect(await main(['doctor', '--job', '1'], c.io)).toBe(2);
+  });
+});
+
+describe('svk help', () => {
+  it.each([[['--help']], [['help']], [[]]])('prints the usage for %j', async (argv) => {
+    const c = capture();
+    const code = await main(argv, c.io);
+    expect(code).toBe(argv.length === 0 ? 2 : 0);
+    expect(argv.length === 0 ? c.err.join('') : c.out.join('')).toContain('svk run');
+  });
+
+  it.each([[['run', '--help']], [['help', 'run']]])('prints the help of run for %j', async (argv) => {
+    const c = capture();
+    expect(await main(argv, c.io)).toBe(0);
+    const text = c.out.join('');
+    for (const part of [
+      'SVK_TOKEN',
+      'SVK_SERVER',
+      '--token-file',
+      '--source',
+      '"event":"summary"',
+      '130',
+      'Exit codes',
+    ]) {
+      expect(text).toContain(part);
+    }
+    const examples = text.split('\n').filter((line) => line.trim().startsWith('svk run --server'));
+    expect(examples.length).toBeGreaterThanOrEqual(2);
+    expect(text).toContain('svk doctor --json --server');
+    for (const line of text.split('\n')) expect(line.length).toBeLessThan(100);
+  });
+
+  it('prints the usage for another command with --help', async () => {
+    const c = capture();
+    expect(await main(['doctor', '--help'], c.io)).toBe(0);
+    expect(c.out.join('')).toContain('Usage');
+  });
+});
+
+describe('svk doctor --server', () => {
+  const TOKEN = 'tok-secret-0123456789';
+  let server: Server;
+  let url: string;
+  let reply: { status: number; body: unknown };
+  let seen: { auth?: string; protocol?: string };
+  const saved = { token: process.env.SVK_TOKEN, server: process.env.SVK_SERVER };
+
+  beforeEach(async () => {
+    reply = {
+      status: 200,
+      body: { plugin: '0.1.0', protocol: { min: 1, max: 1 }, partBytes: 1, leaseSeconds: 120 },
+    };
+    seen = {};
+    server = createServer((req, res) => {
+      seen = {
+        auth: req.headers.authorization,
+        protocol: req.headers['x-svk-protocol'] as string | undefined,
+      };
+      res.writeHead(reply.status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(reply.body));
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as { port: number };
+    url = `http://127.0.0.1:${port}`;
+    process.env.SVK_TOKEN = TOKEN;
+    delete process.env.SVK_SERVER;
+  });
+
+  afterEach(async () => {
+    await new Promise((done) => server.close(done));
+    for (const [key, value] of [
+      ['SVK_TOKEN', saved.token],
+      ['SVK_SERVER', saved.server],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const detectTools = async () => TOOLS;
+  const doctorAt = async (argv: string[] = ['--server', url]) => {
+    const c = capture();
+    const code = await main(['doctor', '--json', ...argv], c.io, { detectTools });
+    const text = c.out.join('') + c.err.join('');
+    expect(text).not.toContain(TOKEN);
+    return { code, report: JSON.parse(c.out.join('')), text };
+  };
+
+  it('is ok against a server that answers hello', async () => {
+    const { code, report } = await doctorAt();
+    expect(code).toBe(0);
+    expect(report.ok).toBe(true);
+    expect(report.problems).toEqual([]);
+    expect(report.server).toEqual({
+      ok: true,
+      url,
+      plugin: '0.1.0',
+      protocol: { min: 1, max: 1 },
+    });
+    expect(seen).toEqual({ auth: `Bearer ${TOKEN}`, protocol: '1' });
+  });
+
+  it('reads the server from SVK_SERVER', async () => {
+    process.env.SVK_SERVER = url;
+    const { code, report } = await doctorAt([]);
+    expect(code).toBe(0);
+    expect(report.server.ok).toBe(true);
+  });
+
+  it('exits 3 and names the token on 401, without printing it', async () => {
+    reply = { status: 401, body: { error: { message: `bad token ${TOKEN}` } } };
+    const { code, report } = await doctorAt();
+    expect(code).toBe(3);
+    expect(report.ok).toBe(false);
+    expect(report.server.ok).toBe(false);
+    expect(report.problems.join('\n')).toMatch(/rejected the token \(401\)/);
+  });
+
+  it('exits 3 on 403 and says the worker actions are missing', async () => {
+    reply = { status: 403, body: { error: { message: 'Forbidden' } } };
+    const { code, report } = await doctorAt();
+    expect(code).toBe(3);
+    expect(report.problems.join('\n')).toMatch(/worker actions \(403\)/);
+  });
+
+  it('exits 3 on 426 and names the package to upgrade', async () => {
+    reply = {
+      status: 426,
+      body: { error: { message: 'upgrade sequences-video-kit-processor', details: {} } },
+    };
+    const { code, report } = await doctorAt();
+    expect(code).toBe(3);
+    expect(report.problems.join('\n')).toMatch(/protocol mismatch \(426\): upgrade/);
+    expect(report.problems.join('\n')).toContain('sequences-video-kit-processor');
+  });
+
+  it('exits 3 when the server cannot be reached', async () => {
+    await new Promise((done) => server.close(done));
+    const { code, report } = await doctorAt();
+    server = createServer();
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    expect(code).toBe(3);
+    expect(report.server.ok).toBe(false);
+    expect(report.problems.join('\n')).toContain(`cannot reach ${url}`);
+  });
+
+  it('exits 3 without a token and does not call the server', async () => {
+    delete process.env.SVK_TOKEN;
+    const { code, report } = await doctorAt();
+    expect(code).toBe(3);
+    expect(report.problems).toContain('SVK_TOKEN is not set');
+    expect(seen).toEqual({});
+  });
+
+  it('exits 1 when a tool is missing, before the server check', async () => {
+    const c = capture();
+    const missing = async () => ({
+      ...TOOLS,
+      ffmpeg: { ok: false, path: 'ffmpeg' },
+      encoders: { libx264: false, libx265: false, aac: false },
+    });
+    expect(await main(['doctor', '--json', '--server', url], c.io, { detectTools: missing })).toBe(
+      1
+    );
+    const report = JSON.parse(c.out.join(''));
+    expect(report.ok).toBe(false);
+    expect(report.problems[0]).toContain('ffmpeg not found');
+  });
+
+  it('reports ok false and a problem without --server when libx264 is missing', async () => {
+    const c = capture();
+    const noX264 = async () => ({
+      ...TOOLS,
+      encoders: { libx264: false, libx265: false, aac: true },
+    });
+    expect(await main(['doctor', '--json'], c.io, { detectTools: noX264 })).toBe(1);
+    const report = JSON.parse(c.out.join(''));
+    expect(report.ok).toBe(false);
+    expect(report.problems).toEqual(['libx264 missing']);
+    expect(report).not.toHaveProperty('server');
   });
 });

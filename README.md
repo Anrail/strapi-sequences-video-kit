@@ -22,9 +22,9 @@ format) stored by the project's upload provider. Encoding runs on your own serve
 ## Not in this version
 
 - **Streaming (HLS):** the tab is a placeholder, and the processor does not encode `hls` outputs.
-- Only the `server` processor mode works. `local-cli` and `remote` come later.
-- Settings are shown but cannot be edited, so the 2560 preset stays off.
-- No re-encoding of a published asset from the admin, no master replacement, no preview player.
+- The `remote` processor mode (a worker that polls the server) comes later; `server` and
+  `local-cli` work.
+- The 2560 preset is off by default until it is checked on devices.
 - No Mux or other video service, no private buckets or signed URLs, no frontend player.
 
 ## Requirements
@@ -260,6 +260,7 @@ The plugin runs `svk` for you. It also works alone (`pnpm add -g sequences-video
 | `svk doctor [--json]` | Reports processor, protocol, ffmpeg, ffprobe, encoders and Node | `0` ffmpeg and `libx264` found, else `1` |
 | `svk probe <file> [--json]` | Reports size, fps, duration, frames, codec, audio and bytes | `0`; `2` unreadable or no video stream |
 | `svk encode --spec <job.json> --out <dir>` | Encodes one job into a bundle directory | see below |
+| `svk run --server <url> --job <id> [--json]` | `local-cli` mode: claims a queued job, encodes it, uploads the bundle, waits for the publish | see [Run jobs with Claude Code](#run-jobs-with-claude-code) |
 
 - `encode` options: `--source <path>` encodes a local file instead of downloading the spec's
   `source.url`; `--progress ndjson` prints events on stdout (without it, readable progress goes to
@@ -282,6 +283,54 @@ NDJSON events, one object per line with an `event` field:
 | `log` | `level`, `message` |
 | `done` | `status` (`ok` or `partial`), `bundle` (path of `bundle.json`) |
 | `error` | `message`, `retryable` |
+
+## Run jobs with Claude Code
+
+In `local-cli` mode the admin shows, on every queued job, the command that runs it:
+`svk run --server <url> --job <id> --json`. Claude Code can run that command on a developer
+machine, so an editor only has to say "run job 42". The agent needs the short instruction block
+below in the project's `CLAUDE.md`, not the source.
+
+### Setup (once, by a person)
+
+1. Install the processor globally: `pnpm add -g sequences-video-kit-processor` (command `svk`),
+   with `ffmpeg` and `ffprobe` on `PATH`.
+2. In Strapi create an API token of type **Custom**, and under **Sequences-video-kit** tick every
+   action of **worker** and nothing else.
+3. Put the token in `SVK_TOKEN` in the environment Claude Code is started from, for example the
+   `env` of `.claude/settings.local.json` (not committed), or keep it in a file only you can read
+   and pass `--token-file` yourself. Do not commit the token.
+
+### Block for the project's `CLAUDE.md`
+
+Replace `<STRAPI_URL>` with the address of Strapi (no trailing slash):
+
+```markdown
+## Video Kit jobs (Strapi at <STRAPI_URL>)
+- The API token is in `SVK_TOKEN`. Never print it, never pass it as an argument, never write it to a file.
+- Once per session run `svk doctor --json --server <STRAPI_URL>`. Exit 0 = ready; otherwise report `problems` to the user and stop.
+- To run a queued job use exactly `svk run --server <STRAPI_URL> --job <ID> --json` (the line the admin shows for the job).
+- It takes minutes: run it with a 10 minute timeout or in the background. Never run it twice at once for one job.
+- Read the result from the last stdout line (`"event":"summary"`): `status`, `message`, `uploaded`. Ignore the progress lines.
+- Exit codes:
+  - 0: report it is done. If `status` is `partial`, say which outputs failed (from `message`).
+  - 1: run the same command again, it resumes. At most 3 attempts, then report.
+  - 2: report the failure. Do not retry.
+  - 3: report what to fix (token, its worker actions, processor version, ffmpeg) and stop.
+  - 4: report that the job is not claimable (taken, finished, cancelled or not in `local-cli` mode) and stop.
+  - 130: report that it was cancelled.
+- Never touch `~/.svk/runs/` (resume state). Never edit the job in Strapi.
+```
+
+### Check that it works
+
+```bash
+svk doctor --json --server https://cms.example.com
+```
+
+Exit `0` and `"ok":true` mean the tools, the token and the protocol are fine. Otherwise `problems`
+says what to fix, and the exit code is `1` for a missing tool or `3` for the token, the server or
+the protocol.
 
 ## Development
 

@@ -186,6 +186,21 @@ describe('status service', () => {
     expect(status.encoders).toEqual(NO_ENCODERS);
   });
 
+  it('accepts the ok, problems and server fields of a newer doctor', async () => {
+    const stdout = JSON.stringify({
+      ...REPORT,
+      ok: false,
+      problems: ['SVK_TOKEN is not set'],
+      server: { ok: false, url: 'http://localhost:1337', error: 'SVK_TOKEN is not set' },
+    });
+    const { service } = setup({ execFile: fakeExecFile({ error: exitError(3), stdout }) });
+
+    const status = await service.status();
+
+    expect(status.processor.ok).toBe(true);
+    expect(status.ffmpeg.ok).toBe(true);
+  });
+
   const failures: [string, Reply, string][] = [
     [
       'a command that cannot start',

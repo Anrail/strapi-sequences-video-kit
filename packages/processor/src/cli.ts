@@ -8,6 +8,7 @@ import { humanLine, ndjsonEmitter, type Emit } from './events';
 import { detectTools as findTools, probe as probeFile } from './ffmpeg/probe';
 import { PROTOCOL, validateJobSpec, type JobSpec, type RunEvent } from './protocol';
 import { PROCESSOR_VERSION } from './version';
+import { createClient, HttpError } from './worker/client';
 import { runJob, type RunDeps } from './worker/run';
 
 export interface Io {
@@ -25,18 +26,68 @@ export interface Deps extends Pick<RunDeps, 'worker'> {
 }
 
 const USAGE = `Usage: svk --version
-       svk doctor [--json]
+       svk doctor [--json] [--server <url>] [--token-file <path>]
        svk probe <file> [--json]
        svk encode --spec <job.json> --out <dir> [--source <path>] [--progress ndjson]
        svk run --job <id> [--server <url>] [--source <path>] [--json] [--token-file <path>]
+       svk help [command]   (also: svk <command> --help; svk run --help lists everything)
 Global options: --ffmpeg <path>, --ffprobe <path>, --work-dir <dir>
 run reads the token from --token-file or SVK_TOKEN and the server from --server or SVK_SERVER.
 run exits 0 published, 1 retryable, 2 failed, 3 setup, 4 not claimable, 130 cancelled.
 `;
 
+/** `svk run --help`: all an agent needs, without reading the source. */
+const RUN_HELP = `svk run - run one queued Video Kit job of a Strapi project in local-cli mode.
+It claims the job, downloads the master, encodes it, uploads the bundle and waits for publishing.
+
+Usage:
+  svk run --job <id> [--server <url>] [--source <path>] [--json] [--token-file <path>]
+          [--work-dir <dir>] [--ffmpeg <path>] [--ffprobe <path>]
+
+Options:
+  --job <id>            Id of the job (a positive integer). Required.
+  --server <url>        Base URL of Strapi, e.g. https://cms.example.com. Else SVK_SERVER.
+  --source <path>       Encode this local file instead of downloading the master.
+  --json                Write NDJSON events to stdout; the last line is the summary.
+  --token-file <path>   Read the token from this file (on POSIX only you may read it).
+  --work-dir <dir>      Directory of the resume state (default ~/.svk); see Resume.
+  --ffmpeg, --ffprobe   Executables (else SVK_FFMPEG, SVK_FFPROBE, then PATH).
+  --help                Print this text.
+
+Token: the environment variable SVK_TOKEN, or --token-file. A custom API token with every
+  action of Sequences-video-kit > worker. There is no --token: never pass it as an argument.
+Server: --server or the environment variable SVK_SERVER.
+
+Resume: state is kept in <work-dir>/runs/<host>-<job>/. After exit 1 run the same command
+  again: it continues and sends only the missing parts. Do not touch that directory.
+
+Examples:
+  svk run --server https://cms.example.com --job 42 --json
+  svk run --server https://cms.example.com --job 42 --source ./master.mp4 --json
+  svk doctor --json --server https://cms.example.com    (pre-flight: tools, token, protocol)
+
+Exit codes:
+  0    Published (done or partial). Report the result; for partial, name the failed outputs.
+  1    Retryable (network, 5xx, ffmpeg crash, disk, lost lease). Run the same command again.
+  2    The job failed for good (invalid spec, unreadable source, bundle rejected). Report it.
+  3    Setup problem (token missing, rejected or without the worker actions; protocol
+       mismatch; ffmpeg or libx264 missing; bad arguments). Fix it, then run again.
+  4    Not claimable (taken, finished, cancelled, not queued or not in local-cli mode). Stop.
+  130  Cancelled by the editor or interrupted by a signal. Report it.
+
+--json output: NDJSON, one event per line: start, probe, progress, output, log, error, done,
+  claim, upload, publish. The last line is always the summary:
+  {"event":"summary","ok":true,"exitCode":0,"jobId":"42","status":"done","message":"...",
+   "uploaded":{"files":4,"sentParts":4,"skippedParts":0}}
+  ok is true only for exit 0. status is done, partial, failed, cancelled, interrupted,
+  lease-lost, not-claimable, setup-error or retryable-error. message (optional) says why.
+  uploaded counts the files and parts sent, and parts skipped on a resume.
+`;
+
 const OPTIONS = {
   version: { type: 'boolean', short: 'v' },
   json: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
   spec: { type: 'string' },
   out: { type: 'string' },
   source: { type: 'string' },
@@ -52,7 +103,7 @@ const OPTIONS = {
 const GLOBAL_OPTIONS = ['ffmpeg', 'ffprobe', 'work-dir'];
 
 const COMMANDS = {
-  doctor: { options: ['json'], files: 0 },
+  doctor: { options: ['json', 'server', 'token-file'], files: 0 },
   probe: { options: ['json'], files: 1 },
   encode: { options: ['spec', 'out', 'source', 'progress'], files: 0 },
   run: { options: ['job', 'server', 'source', 'json', 'token-file'], files: 0 },
@@ -96,10 +147,87 @@ const runUsageError = (io: Io, message: string, json: boolean, jobId = ''): numb
   return 3;
 };
 
+interface ServerCheck {
+  ok: boolean;
+  url: string;
+  plugin?: string;
+  protocol?: { min: number; max: number };
+  error?: string;
+}
+
+const HELLO_TIMEOUT_MS = 5000;
+
+/** One `GET hello` with the token: no retries, a 5 s timeout. The token never leaves this scope. */
+const checkServer = async (given: string, tokenFile: string | undefined): Promise<ServerCheck> => {
+  const url = given.replace(/\/+$/, '');
+  const failed = (error: string): ServerCheck => ({ ok: false, url, error });
+  let token: string;
+  try {
+    token = await readToken(tokenFile);
+  } catch (error) {
+    const message = (error as Error).message;
+    return failed(message.startsWith('no API token') ? 'SVK_TOKEN is not set' : message);
+  }
+  const redact = (text: string) => text.split(token).join('***');
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('protocol');
+  } catch {
+    return failed(`--server must be an http(s) URL such as https://cms.example.com`);
+  }
+  const client = createClient({
+    server: url,
+    token,
+    retries: 0,
+    signal: AbortSignal.timeout(HELLO_TIMEOUT_MS),
+  });
+  try {
+    const hello = await client.hello();
+    return { ok: true, url, plugin: hello.plugin, protocol: hello.protocol };
+  } catch (error) {
+    if (error instanceof HttpError) {
+      switch (error.status) {
+        case 401:
+          return failed('the server rejected the token (401): check SVK_TOKEN or --token-file');
+        case 403:
+          return failed(
+            'the token lacks the worker actions (403): tick every action of ' +
+              'Sequences-video-kit > worker, on a Custom API token'
+          );
+        case 426:
+          return failed(
+            'protocol mismatch (426): upgrade the older of sequences-video-kit-processor ' +
+              `and strapi-sequences-video-kit (${redact(error.message)})`
+          );
+        case 404:
+          return failed(
+            `no worker routes at ${url} (404): check --server and that the plugin is installed`
+          );
+        default:
+          return failed(`${url} answered HTTP ${error.status}: ${redact(error.message)}`);
+      }
+    }
+    const message = (error as Error).name === 'TimeoutError'
+      ? `no answer within ${HELLO_TIMEOUT_MS / 1000} s`
+      : redact((error as Error).message);
+    return failed(message.startsWith('cannot reach') ? message : `cannot reach ${url}: ${message}`);
+  }
+};
+
 const doctor = async ({ values, io, deps, ffmpeg, ffprobe }: Context): Promise<number> => {
   const tools = await (deps.detectTools ?? findTools)({ ffmpeg, ffprobe });
   const versionOf = (tool: { ok: boolean; version?: string }) =>
     tool.ok ? (tool.version ?? 'unknown') : null;
+  const toolsOk = tools.ffmpeg.ok && tools.encoders.libx264;
+  const problems: string[] = [];
+  if (!tools.ffmpeg.ok) problems.push('ffmpeg not found (set SVK_FFMPEG or --ffmpeg)');
+  if (!tools.ffprobe.ok) problems.push('ffprobe not found (set SVK_FFPROBE or --ffprobe)');
+  if (tools.ffmpeg.ok && !tools.encoders.libx264) problems.push('libx264 missing');
+
+  const given = values.server || process.env.SVK_SERVER || '';
+  const server = given === '' ? undefined : await checkServer(given, values['token-file']);
+  if (server && !server.ok) problems.push(server.error ?? `cannot reach ${server.url}`);
+
   const report = {
     processor: PROCESSOR_VERSION,
     protocol: { min: PROTOCOL.min, max: PROTOCOL.max },
@@ -107,6 +235,9 @@ const doctor = async ({ values, io, deps, ffmpeg, ffprobe }: Context): Promise<n
     ffprobe: versionOf(tools.ffprobe),
     encoders: tools.encoders,
     node: process.versions.node,
+    ok: problems.length === 0,
+    problems,
+    ...(server ? { server } : {}),
   };
 
   if (values.json) {
@@ -119,10 +250,12 @@ const doctor = async ({ values, io, deps, ffmpeg, ffprobe }: Context): Promise<n
       `svk ${report.processor} (protocol ${PROTOCOL.min}..${PROTOCOL.max}), node ${report.node}\n` +
         `ffmpeg: ${report.ffmpeg ?? 'not found'}\n` +
         `ffprobe: ${report.ffprobe ?? 'not found'}\n` +
-        `encoders: ${encoders}\n`
+        `encoders: ${encoders}\n` +
+        (server ? `server: ${server.ok ? `ok (plugin ${server.plugin})` : server.error}\n` : '')
     );
   }
-  return tools.ffmpeg.ok && tools.encoders.libx264 ? 0 : 1;
+  if (!toolsOk) return 1;
+  return server && !server.ok ? 3 : 0;
 };
 
 const probe = async (file: string, { values, io, deps, ffprobe }: Context): Promise<number> => {
@@ -314,6 +447,11 @@ export async function main(
   }
 
   const { values, positionals } = parsed;
+  const helpTarget = positionals[0] === 'help' ? positionals[1] : positionals[0];
+  if (values.help || positionals[0] === 'help') {
+    io.out.write(helpTarget === 'run' ? RUN_HELP : USAGE);
+    return 0;
+  }
   if (values.version) {
     io.out.write(`${PROCESSOR_VERSION}\n`);
     return 0;

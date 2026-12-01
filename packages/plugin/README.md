@@ -54,7 +54,9 @@ Settings of the plugin; saving a different mode moves the queued jobs to it.
 
 ### Run jobs with Claude Code
 
-See the processor README.
+A short instruction block for the project's `CLAUDE.md` lets Claude Code run the command above
+and read its exit code. See [Run jobs with Claude Code](../../README.md#run-jobs-with-claude-code)
+in the root README.
 
 ## Documentation
 

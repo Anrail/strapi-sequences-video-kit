@@ -34,6 +34,8 @@ export class FakeWorker {
   lease: string | null = null;
   status = 'queued';
   finalStatus: FinalStatus = 'done';
+  /** The job's error the final heartbeat reports. */
+  finalError: string | null = null;
   /** Heartbeats of the publishing status before the final one. */
   publishingBeats = 2;
   sessions: Session[] = [];
@@ -160,7 +162,13 @@ export class FakeWorker {
         this.beatsPublishing += 1;
         if (this.beatsPublishing > this.publishingBeats) this.status = this.finalStatus;
       }
-      return send(200, { cancel: false, leaseSeconds: 60, status: this.status });
+      const final = ['done', 'partial', 'failed', 'cancelled'].includes(this.status);
+      return send(200, {
+        cancel: false,
+        leaseSeconds: 60,
+        status: this.status,
+        ...(final && this.finalError ? { error: this.finalError } : {}),
+      });
     }
     if (rest === 'fail') {
       this.failedCall = input;

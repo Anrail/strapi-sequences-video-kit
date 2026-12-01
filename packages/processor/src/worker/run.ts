@@ -107,9 +107,12 @@ const setupMessage = (error: HttpError): string | undefined => {
   }
 };
 
-const finalStop = (status: string): Stop => {
-  if (status === 'done' || status === 'partial') return new Stop(0, status);
-  if (status === 'failed') return new Stop(2, 'failed', 'the job failed on the server');
+const finalStop = (status: string, error?: string): Stop => {
+  if (status === 'done') return new Stop(0, status);
+  if (status === 'partial') return new Stop(0, status, `some outputs failed: ${error ?? 'unknown'}`);
+  if (status === 'failed') {
+    return new Stop(2, 'failed', `the job failed on the server: ${error ?? 'unknown'}`);
+  }
   return new Stop(130, 'cancelled', 'the job was cancelled');
 };
 
@@ -239,7 +242,9 @@ export const runJob = async (
   };
 
   /** The saved lease, if the server still honours it: the status of the job, else undefined. */
-  const resume = async (): Promise<{ spec: JobSpec; status: string } | undefined> => {
+  const resume = async (): Promise<
+    { spec: JobSpec; status: string; error?: string } | undefined
+  > => {
     const saved = await readLease(dir, job, server);
     if (saved === undefined) return undefined;
     let reply;
@@ -263,7 +268,11 @@ export const runJob = async (
     }
     lease = saved;
     emit({ event: 'claim', jobId: job, server, resumed: true });
-    return { spec: JSON.parse(JSON.stringify(found.spec)), status: reply.status ?? 'encoding' };
+    return {
+      spec: JSON.parse(JSON.stringify(found.spec)),
+      status: reply.status ?? 'encoding',
+      error: reply.error,
+    };
   };
 
   const claim = async (tools: Awaited<ReturnType<typeof findTools>>): Promise<JobSpec> => {
@@ -479,8 +488,9 @@ export const runJob = async (
   };
 
   /** Heartbeats while the server publishes, until the job is final. */
-  const wait = async (first: string): Promise<Stop> => {
+  const wait = async (first: string, firstError?: string): Promise<Stop> => {
     let status = first;
+    let error = firstError;
     emit({ event: 'publish', status });
     while (!FINAL.includes(status)) {
       await sleep(pollMs, controller.signal);
@@ -492,9 +502,10 @@ export const runJob = async (
         logTail,
       });
       status = reply.cancel ? 'cancelled' : (reply.status ?? status);
+      error = reply.error ?? error;
     }
     if (status !== first) emit({ event: 'publish', status });
-    return finalStop(status);
+    return finalStop(status, error);
   };
 
   const execute = async (): Promise<Stop> => {
@@ -505,7 +516,7 @@ export const runJob = async (
     await preflight(tools);
 
     const resumed = await resume();
-    if (resumed && !isActive(resumed.status)) return wait(resumed.status);
+    if (resumed && !isActive(resumed.status)) return wait(resumed.status, resumed.error);
     const spec = resumed?.spec ?? (await claim(tools));
 
     await enterStage('encoding');

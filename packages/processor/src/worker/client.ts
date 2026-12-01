@@ -45,6 +45,8 @@ export interface HeartbeatResponse {
   cancel: boolean;
   leaseSeconds: number;
   status?: string;
+  /** Set on a final job: which outputs failed, or why the job failed. */
+  error?: string;
 }
 
 export interface FileSession {
@@ -61,6 +63,8 @@ export interface ClientOptions {
   /** Waits before a retry; replaced by tests. It rejects when `signal` aborts. */
   retryDelay?: (ms: number, signal?: AbortSignal) => Promise<void>;
   signal?: AbortSignal;
+  /** Retries after the first attempt; default: every step of RETRY_DELAYS_MS. */
+  retries?: number;
 }
 
 const defaultDelay = (ms: number, signal?: AbortSignal): Promise<void> =>
@@ -92,6 +96,7 @@ export const createClient = ({
   token,
   retryDelay = defaultDelay,
   signal,
+  retries = RETRY_DELAYS_MS.length,
 }: ClientOptions) => {
   const base = `${server.replace(/\/+$/, '')}/api/sequences-video-kit/worker`;
   const processorId = hostname();
@@ -143,7 +148,7 @@ export const createClient = ({
       } catch (error) {
         const again =
           error instanceof NetworkError || (error instanceof HttpError && retryable(error.status));
-        if (!again || attempt >= RETRY_DELAYS_MS.length) throw error;
+        if (!again || attempt >= retries) throw error;
         await retryDelay(RETRY_DELAYS_MS[attempt]!, signal);
         if (signal?.aborted) throw signal.reason ?? error;
       }

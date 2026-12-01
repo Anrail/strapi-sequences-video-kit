@@ -222,18 +222,29 @@ describe('svk run: a full run', () => {
 
   it('exits 0 on partial and 2 when the publish ends failed', async () => {
     fake.finalStatus = 'partial';
+    fake.finalError = '1920-h265: not stored';
     const partial = await run();
     expect(partial.code).toBe(0);
-    expect(summaryOf(partial.events)).toMatchObject({ ok: true, status: 'partial' });
+    expect(summaryOf(partial.events)).toMatchObject({
+      ok: true,
+      status: 'partial',
+      message: 'some outputs failed: 1920-h265: not stored',
+    });
     expect(existsSync(runDir())).toBe(false);
 
     await fake.stop();
     fake = new FakeWorker(SPEC);
     await fake.start();
     fake.finalStatus = 'failed';
+    fake.finalError = 'the bundle holds no output to publish';
     const failed = await run();
     expect(failed.code).toBe(2);
-    expect(summaryOf(failed.events)).toMatchObject({ ok: false, exitCode: 2, status: 'failed' });
+    expect(summaryOf(failed.events)).toMatchObject({
+      ok: false,
+      exitCode: 2,
+      status: 'failed',
+      message: 'the job failed on the server: the bundle holds no output to publish',
+    });
     expect(existsSync(runDir())).toBe(true);
   });
 
