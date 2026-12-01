@@ -232,7 +232,7 @@ describe('settings service', () => {
     await expect(service.set({ chunkBytes: 1000 })).rejects.toMatchObject({
       status: 400,
       message: expect.stringContaining('chunkBytes'),
-      details: [expect.stringContaining('chunkBytes')],
+      details: { errors: [expect.stringContaining('chunkBytes')] },
     });
 
     expect(store.set).not.toHaveBeenCalled();

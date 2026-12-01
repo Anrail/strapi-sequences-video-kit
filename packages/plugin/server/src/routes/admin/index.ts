@@ -22,6 +22,7 @@ export default {
     route('DELETE', '/uploads/:id', 'uploads.abort', ACTION_MANAGE),
     route('GET', '/status', 'admin.status', ACTION_READ),
     route('GET', '/settings', 'admin.getSettings', ACTION_SETTINGS),
+    route('PUT', '/settings', 'admin.updateSettings', ACTION_SETTINGS),
     route('GET', '/assets', 'admin.listAssets', ACTION_READ),
     route('POST', '/assets', 'admin.createAsset', ACTION_MANAGE),
     route('GET', '/assets/:id', 'admin.getAsset', ACTION_READ),

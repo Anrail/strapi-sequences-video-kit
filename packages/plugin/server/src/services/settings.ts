@@ -36,7 +36,9 @@ const settings = ({ strapi }: { strapi: Core.Strapi }) => {
     async set(input: unknown): Promise<Settings> {
       const result = parseSettings(input);
       if ('errors' in result) {
-        throw badRequest(`invalid settings: ${result.errors.join('; ')}`, result.errors);
+        throw badRequest(`invalid settings: ${result.errors.join('; ')}`, {
+          errors: result.errors,
+        });
       }
       await store().set({ key: KEY, value: result.settings });
       cache = result.settings;

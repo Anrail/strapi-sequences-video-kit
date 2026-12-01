@@ -15,6 +15,7 @@ const ADMIN = [
   ['DELETE', '/uploads/:id', 'uploads.abort', ACTION_MANAGE],
   ['GET', '/status', 'admin.status', ACTION_READ],
   ['GET', '/settings', 'admin.getSettings', ACTION_SETTINGS],
+  ['PUT', '/settings', 'admin.updateSettings', ACTION_SETTINGS],
   ['GET', '/assets', 'admin.listAssets', ACTION_READ],
   ['POST', '/assets', 'admin.createAsset', ACTION_MANAGE],
   ['GET', '/assets/:id', 'admin.getAsset', ACTION_READ],

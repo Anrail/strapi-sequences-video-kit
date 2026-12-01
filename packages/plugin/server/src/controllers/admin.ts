@@ -46,6 +46,9 @@ const admin = ({ strapi }: { strapi: Core.Strapi }) => {
 
     getSettings: (ctx: Context) => respond(ctx, () => service('settings').get()),
 
+    /** Only stores the settings: encoding is always asked for separately (spec 11). */
+    updateSettings: (ctx: Context) => respond(ctx, () => service('settings').set(ctx.request.body)),
+
     listAssets: (ctx: Context) =>
       respond(ctx, () => {
         const { kind, status, page, pageSize } = ctx.query as ListInput;

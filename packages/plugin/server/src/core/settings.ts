@@ -2,6 +2,9 @@ import { isSafeId, type HlsOutput } from 'sequences-video-kit-processor/protocol
 
 const PROCESSOR_MODES = ['server', 'local-cli', 'remote'] as const;
 
+/** Leaves room in an output id for the codec: `<id>-h265` (at most 64 characters). */
+const MAX_PRESET_ID = 48;
+
 export type ProcessorMode = (typeof PROCESSOR_MODES)[number];
 
 export interface CodecSettings {
@@ -93,6 +96,10 @@ const checkBoolean = (value: unknown, path: string, errors: string[]): void => {
   if (typeof value !== 'boolean') errors.push(`${path} must be a boolean`);
 };
 
+/** Whether the preset produces at least one output. */
+const isUsable = ({ enabled, h264, h265 }: Fields): boolean =>
+  enabled === true && [h264, h265].some((codec) => isObject(codec) && codec.enabled === true);
+
 const checkPresets = (presets: unknown, errors: string[]): void => {
   if (!Array.isArray(presets)) {
     errors.push('sequencePresets must be an array');
@@ -105,8 +112,10 @@ const checkPresets = (presets: unknown, errors: string[]): void => {
       errors.push(`${at} must be an object`);
       return;
     }
-    if (!isSafeId(item.id)) {
-      errors.push(`${at}.id must be lowercase letters, digits and dashes (max 64 characters)`);
+    if (!isSafeId(item.id) || (item.id as string).length > MAX_PRESET_ID) {
+      errors.push(
+        `${at}.id must be lowercase letters, digits and dashes (max ${MAX_PRESET_ID} characters)`
+      );
     } else if (ids.has(item.id)) {
       errors.push(`${at}.id duplicates ${item.id}`);
     }
@@ -124,6 +133,10 @@ const checkPresets = (presets: unknown, errors: string[]): void => {
       checkCrf(codec.crf, `${at}.${name}.crf`, errors);
     }
   });
+  // An item that is not an object has its own error, and what it was meant to enable is unknown.
+  if (presets.every(isObject) && !presets.some(isUsable)) {
+    errors.push('sequencePresets needs at least one enabled preset with an enabled codec');
+  }
 };
 
 const checkLadder = (ladder: unknown, errors: string[]): void => {
