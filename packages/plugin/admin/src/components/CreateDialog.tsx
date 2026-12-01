@@ -55,7 +55,7 @@ interface UploadModalProps {
   children: ReactNode;
 }
 
-const UploadModal = ({ title, uploading, onClose, actions, children }: UploadModalProps) => {
+export const UploadModal = ({ title, uploading, onClose, actions, children }: UploadModalProps) => {
   const t = useTranslate();
   const [confirming, setConfirming] = useState(false);
   const close = () => (uploading ? setConfirming(true) : onClose());

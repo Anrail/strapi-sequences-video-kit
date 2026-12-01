@@ -4,7 +4,8 @@ import type { Readable } from 'node:stream';
 import type { Core } from '@strapi/strapi';
 
 import { getConfig } from '../config';
-import { ASSET_UID, PLUGIN_ID, UPLOAD_SESSION_UID } from '../constants';
+import { ASSET_UID, JOB_UID, PLUGIN_ID, UPLOAD_SESSION_UID } from '../constants';
+import { ACTIVE } from '../core/lease';
 import { createStore } from '../core/upload-store';
 import { checkWorkDir as defaultCheckWorkDir } from '../core/workdir';
 import { badRequest, conflict, notFound, payloadTooLarge } from '../errors';
@@ -90,9 +91,10 @@ const uploads = ({ strapi, checkWorkDir = defaultCheckWorkDir }: Dependencies) =
   return {
     async open({ assetId, filename, bytes, mime, user }: OpenInput) {
       // The id comes from a request body: only an integer may reach the `where` clause.
-      if (!isPositiveInteger(assetId) || !(await assets().findOne({ where: { id: assetId } }))) {
-        throw notFound('asset not found');
-      }
+      const asset = isPositiveInteger(assetId)
+        ? await assets().findOne({ where: { id: assetId } })
+        : null;
+      if (!asset) throw notFound('asset not found');
       if (typeof filename !== 'string' || !filename || filename.length > MAX_FILENAME_LENGTH) {
         throw badRequest(`filename must be a string of 1 to ${MAX_FILENAME_LENGTH} characters`);
       }
@@ -137,6 +139,14 @@ const uploads = ({ strapi, checkWorkDir = defaultCheckWorkDir }: Dependencies) =
         where: { assetId, status: { $in: ACTIVE_STATUSES } },
       });
       if (active) throw conflict(`upload ${active.id} of this asset is not finished`);
+      // A replacement queues a job of its own: one job per asset (spec 9.1).
+      if (asset.sourceFileId) {
+        const busy = await strapi.db
+          .query(JOB_UID)
+          .count({ where: { assetId, status: { $in: ['queued', ...ACTIVE] } } });
+        if (busy > 0)
+          throw conflict('a job of this asset is queued or running; replace the master after it');
+      }
 
       const target = store();
       const { partBytes } = config;
@@ -160,7 +170,11 @@ const uploads = ({ strapi, checkWorkDir = defaultCheckWorkDir }: Dependencies) =
         await sessions().delete({ where: { id: session.id } });
         throw error;
       }
-      await assets().update({ where: { id: assetId }, data: { status: 'uploading' } });
+      // A replacement leaves the status alone: the asset keeps serving its variants, and an
+      // abort has nothing to restore.
+      if (!asset.sourceFileId) {
+        await assets().update({ where: { id: assetId }, data: { status: 'uploading' } });
+      }
 
       return { uploadId: session.id as number, partBytes, parts };
     },

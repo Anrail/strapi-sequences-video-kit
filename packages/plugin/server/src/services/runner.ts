@@ -468,7 +468,9 @@ const runner = ({ strapi, spawn = nodeSpawn as Spawn, now = Date.now }: Dependen
     for (const { id, assetId } of interrupted) {
       const data = { status: 'failed', error: INTERRUPTED_STORING };
       await sessions().update({ where: { id }, data });
-      await assets().update({ where: { id: assetId }, data });
+      // A replacement leaves the asset with its old master: only the session failed.
+      const asset = await assets().findOne({ where: { id: assetId } });
+      if (asset && !asset.sourceFileId) await assets().update({ where: { id: assetId }, data });
       await createStore(join(workDir(), 'uploads')).remove(String(id));
     }
 

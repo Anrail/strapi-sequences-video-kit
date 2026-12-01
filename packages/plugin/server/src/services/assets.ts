@@ -389,10 +389,14 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     });
   };
 
+  /** Fails the session; the asset too, unless a replacement leaves it as it was. */
   const failMaster = async (session: SessionRow, error: string) => {
     const data = { status: 'failed', error };
     await sessions().update({ where: { id: session.id }, data });
-    await rows().update({ where: { id: session.assetId }, data });
+    const asset = await rows().findOne({ where: { id: session.assetId } });
+    if (asset && !asset.sourceFileId) {
+      await rows().update({ where: { id: session.assetId }, data });
+    }
   };
 
   /** Probes the assembled file, stores it and hands it to the first job. */
@@ -412,6 +416,23 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     }
 
     const asset = await findAsset(session.assetId);
+    const replaced = asset.sourceFileId ? await masterFile(asset) : null;
+    if (replaced) {
+      // The capped rate is fixed for the life of the asset (spec 11, "No master").
+      const current = await settings();
+      const maxFps = asset.kind === 'stream' ? current.streamMaxFps : SEQUENCE_MAX_FPS;
+      const fps = Math.min(report.probe.fps, maxFps);
+      const old = asset.common?.fps;
+      if (old !== undefined && old !== fps) {
+        const error =
+          `The new master has a different frame rate (${old} → ${fps}); ` +
+          'create a new asset instead';
+        logError(`upload ${session.id} failed: ${error}`);
+        await sessions().update({ where: { id: session.id }, data: { status: 'failed', error } });
+        await store.remove(key);
+        return;
+      }
+    }
     const bytes = Number(session.bytes);
     const [file] = await upload('upload').upload({
       data: { fileInfo: { name: session.filename, folder: asset.folderId } },
@@ -439,6 +460,12 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       sourceBytes: bytes,
       sourceName: session.filename,
     });
+    // After the new master is in place: a failure here leaves the old file, never no master.
+    if (replaced) {
+      await upload('upload')
+        .remove(replaced)
+        .catch((error: Error) => logError(`the old master could not be removed: ${error.message}`));
+    }
     // Server mode encodes this copy instead of downloading the master again.
     const jobDir = join(workDir, 'jobs', String(job.id));
     await promises.mkdir(jobDir, { recursive: true });

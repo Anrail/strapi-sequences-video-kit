@@ -11,6 +11,7 @@ import type { AssetDetail } from '../api';
 import { CopyField } from '../components/CopyField';
 import { EncodeActions } from '../components/EncodeActions';
 import { JobsPanel } from '../components/JobsPanel';
+import { ReplaceMaster } from '../components/ReplaceMaster';
 import { VariantsTable } from '../components/VariantsTable';
 import { formatDimensions, isJobActive, statusTone } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
@@ -229,6 +230,16 @@ const AssetPage = () => {
               <>
                 <Panel title={t('asset.master')}>
                   <Master asset={asset} />
+                  {allowedActions.canManage && (
+                    <Flex alignItems="flex-start">
+                      <ReplaceMaster
+                        assetId={asset.id}
+                        title={asset.title}
+                        disabled={asset.jobs.some((job) => isJobActive(job.status))}
+                        onChanged={() => setVersion((value) => value + 1)}
+                      />
+                    </Flex>
+                  )}
                 </Panel>
                 <Panel title={t('variants.title')}>
                   {allowedActions.canManage && (
