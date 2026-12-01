@@ -18,6 +18,7 @@ import type { AssetKind, AssetList, AssetRow } from '../api';
 import { isActive } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
 import { AssetCard } from './AssetCard';
+import { CreateDialog, ResumeDialog } from './CreateDialog';
 
 const POLL_MS = 3000;
 /** One request covers the gallery; it has no pages yet. */
@@ -29,11 +30,9 @@ type Filter = (typeof FILTERS)[number];
 
 interface Props {
   kind: AssetKind;
-  /** Opens the create dialog; the Add button is disabled without it. */
-  onAdd?: () => void;
 }
 
-export const Gallery = ({ kind, onAdd }: Props) => {
+export const Gallery = ({ kind }: Props) => {
   const { formatMessage } = useIntl();
   const t = (id: string) => formatMessage({ id: getTranslation(id) });
   const { get } = useFetchClient();
@@ -42,7 +41,18 @@ export const Gallery = ({ kind, onAdd }: Props) => {
   const [filter, setFilter] = useState<Filter>('all');
   const [rows, setRows] = useState<AssetRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [resuming, setResuming] = useState<AssetRow | null>(null);
+  /** Raised to read the assets again. */
+  const [version, setVersion] = useState(0);
   const fallback = t('gallery.error');
+
+  /** Also after an unfinished upload, which leaves its asset behind. */
+  const closeDialog = () => {
+    setCreating(false);
+    setResuming(null);
+    setVersion((value) => value + 1);
+  };
 
   useEffect(() => {
     let stopped = false;
@@ -74,7 +84,7 @@ export const Gallery = ({ kind, onAdd }: Props) => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [get, kind, filter, fallback]);
+  }, [get, kind, filter, fallback, version]);
 
   return (
     <Flex direction="column" alignItems="stretch" gap={4}>
@@ -93,7 +103,7 @@ export const Gallery = ({ kind, onAdd }: Props) => {
           </SingleSelect>
         </Box>
         {allowedActions.canManage && (
-          <Button startIcon={<Plus />} onClick={onAdd} disabled={!onAdd}>
+          <Button startIcon={<Plus />} onClick={() => setCreating(true)}>
             {t('gallery.add')}
           </Button>
         )}
@@ -120,10 +130,28 @@ export const Gallery = ({ kind, onAdd }: Props) => {
           }}
         >
           {rows.map((asset) => (
-            <AssetCard key={asset.id} asset={asset} />
+            <Box
+              key={asset.id}
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1fr)',
+                gridTemplateRows: '1fr auto',
+                gap: '0.8rem',
+              }}
+            >
+              <AssetCard asset={asset} />
+              {/* Below the card, which is a link. */}
+              {allowedActions.canManage && asset.status === 'uploading' && (
+                <Button variant="secondary" onClick={() => setResuming(asset)}>
+                  {t('card.resume')}
+                </Button>
+              )}
+            </Box>
           ))}
         </Box>
       )}
+      {creating && <CreateDialog kind={kind} onClose={closeDialog} />}
+      {resuming && <ResumeDialog asset={resuming} onClose={closeDialog} />}
     </Flex>
   );
 };

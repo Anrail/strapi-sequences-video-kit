@@ -7,6 +7,9 @@ export const SETTINGS_URL = `${BASE_URL}/settings`;
 export const ASSETS_URL = `${BASE_URL}/assets`;
 export const UPLOADS_URL = `${BASE_URL}/uploads`;
 export const assetUrl = (id: number) => `${ASSETS_URL}/${id}`;
+export const uploadUrl = (id: number) => `${UPLOADS_URL}/${id}`;
+export const uploadCompleteUrl = (id: number) => `${uploadUrl(id)}/complete`;
+export const uploadPartUrl = (id: number, n: number) => `${uploadUrl(id)}/parts/${n}`;
 export const jobRetryUrl = (id: number) => `${BASE_URL}/jobs/${id}/retry`;
 export const jobCancelUrl = (id: number) => `${BASE_URL}/jobs/${id}/cancel`;
 
@@ -48,6 +51,19 @@ export interface AssetRow {
   variantIds: string[];
   outdated: boolean;
   job: ActiveJob | null;
+}
+
+/** The body of `POST /assets`. */
+export interface CreateAsset {
+  kind: AssetKind;
+  title: string;
+  slug?: string;
+  presetIds?: string[];
+}
+
+/** What the admin reads of the asset `POST /assets` answers with. */
+export interface CreatedAsset {
+  id: number;
 }
 
 export interface Pagination {
