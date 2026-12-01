@@ -1,0 +1,59 @@
+{
+  "name": "sequences-video-kit-processor",
+  "version": "0.1.0",
+  "description": "Encodes master videos into ActiveFrame scroll sequences and byte-range HLS bundles (the svk CLI of strapi-sequences-video-kit)",
+  "keywords": [
+    "ffmpeg",
+    "video",
+    "hls",
+    "webcodecs",
+    "scroll-sequence"
+  ],
+  "license": "MIT",
+  "author": "Anrail <medius.prod@gmail.com>",
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "svk": "bin/svk.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./protocol": {
+      "types": "./dist/protocol/index.d.ts",
+      "default": "./dist/protocol/index.js"
+    },
+    "./bin/svk.js": "./bin/svk.js",
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "protocol": [
+        "dist/protocol/index.d.ts"
+      ]
+    }
+  },
+  "files": [
+    "dist",
+    "bin"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "test:ts": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "mp4box": "^2.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.9"
+  },
+  "engines": {
+    "node": ">=20 <=24"
+  }
+}

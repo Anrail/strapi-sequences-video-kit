@@ -1,0 +1,13 @@
+{
+  "name": "strapi-sequences-video-kit-workspace",
+  "private": true,
+  "packageManager": "pnpm@11.5.1",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "test:ts": "pnpm -r test:ts"
+  },
+  "engines": {
+    "node": ">=20 <=24"
+  }
+}
