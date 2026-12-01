@@ -97,6 +97,19 @@ describe('idle uploads', () => {
     }
   );
 
+  it('expires an idle job-output session without touching an asset', async () => {
+    const { run, tables } = setup();
+    tables.sessions.push({ ...session(1, 'open', OLD), purpose: 'job-output', jobId: 1 });
+    tables.assets.push({ id: 1, status: 'uploading' });
+    await makeDirs('uploads/1');
+
+    await run();
+
+    expect(tables.sessions[0].status).toBe('expired');
+    expect(tables.assets[0].status).toBe('uploading');
+    expect(await exists('uploads/1')).toBe(false);
+  });
+
   it('follows uploadTtlHours', async () => {
     const { run, tables } = setup({ uploadTtlHours: 48 });
     tables.sessions.push(session(1, 'open', OLD));

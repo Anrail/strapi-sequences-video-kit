@@ -34,6 +34,7 @@ export const QUEUE_ORDER = [
   { createdAt: 'asc' as const },
   { id: 'asc' as const },
 ];
+const WORKER_MODES = ['local-cli', 'remote'];
 const INTERRUPTED_STORING = 'Interrupted while storing; upload the master again';
 
 export interface EnqueueInput {
@@ -510,18 +511,48 @@ const runner = ({ strapi, spawn = nodeSpawn as Spawn, now = Date.now }: Dependen
     }
   };
 
+  /** A worker job that the publish put back in the queue holds no lease any more. */
+  const releaseLease = async (jobId: number) => {
+    await jobs().updateMany({
+      where: { id: jobId, status: 'queued' },
+      data: { lease: null, leaseUntil: null, claimedBy: null },
+    });
+  };
+
+  /** Publishes a worker job that is `publishing`; the slot of the `server` child is not used. */
+  const publishWorkerJob = async (jobId: number): Promise<void> => {
+    try {
+      const job: JobRow | null = await jobs().findOne({ where: { id: jobId } });
+      if (!job || job.status !== 'publishing') return;
+      await publish(job, { jobId, cancelled: false });
+      await releaseLease(jobId);
+    } catch (error) {
+      logError(`job ${jobId} could not be published: ${messageOf(error)}`);
+    }
+  };
+
   const recover = async (): Promise<void> => {
     await recoverUploads().catch((error) =>
       logError(`the uploads could not be recovered: ${messageOf(error)}`)
     );
-    const left: JobRow[] = await jobs().findMany({
+    const server: JobRow[] = await jobs().findMany({
       where: { status: { $in: [...ACTIVE] }, mode: 'server' },
       orderBy: QUEUE_ORDER,
     });
-    for (const { id } of left) {
+    // The other active states of a worker job are left to the lease sweep.
+    const worker: JobRow[] = await jobs().findMany({
+      where: { status: 'publishing', mode: { $in: WORKER_MODES } },
+      orderBy: QUEUE_ORDER,
+    });
+    for (const { id } of [...server, ...worker]) {
       if (stopping) return;
       await recoverJob(id).catch((error) =>
         logError(`job ${id} could not be recovered: ${messageOf(error)}`)
+      );
+    }
+    for (const { id } of worker) {
+      await releaseLease(id).catch((error) =>
+        logError(`job ${id} could not release its lease: ${messageOf(error)}`)
       );
     }
   };
@@ -613,6 +644,7 @@ const runner = ({ strapi, spawn = nodeSpawn as Spawn, now = Date.now }: Dependen
 
     wake,
     recover,
+    publishWorkerJob,
     cancel,
     /** The finishing logic of every mode, for the worker service. */
     applyEvent: apply,

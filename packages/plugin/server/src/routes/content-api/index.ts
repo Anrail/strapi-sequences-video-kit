@@ -32,5 +32,29 @@ export default {
       handler: 'worker.fail',
       config: { policies: [] },
     },
+    {
+      method: 'POST',
+      path: '/worker/jobs/:id/files',
+      handler: 'worker.files',
+      config: { policies: [] },
+    },
+    {
+      method: 'PUT',
+      path: '/worker/jobs/:id/files/:uploadId/parts/:n',
+      handler: 'worker.filePart',
+      config: { policies: [] },
+    },
+    {
+      method: 'POST',
+      path: '/worker/jobs/:id/files/:uploadId/complete',
+      handler: 'worker.fileComplete',
+      config: { policies: [] },
+    },
+    {
+      method: 'POST',
+      path: '/worker/jobs/:id/complete',
+      handler: 'worker.complete',
+      config: { policies: [] },
+    },
   ],
 };

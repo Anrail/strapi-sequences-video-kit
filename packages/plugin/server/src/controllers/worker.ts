@@ -1,4 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http';
+import type { Readable } from 'node:stream';
 import type { Core } from '@strapi/strapi';
 import { PROTOCOL } from 'sequences-video-kit-processor/protocol';
 
@@ -9,7 +10,9 @@ import { handle, type ResponseContext } from './respond';
 
 interface Context extends ResponseContext {
   params: Record<string, string>;
-  request: { body?: unknown; headers: IncomingHttpHeaders };
+  request: { type: string; body?: unknown; headers: IncomingHttpHeaders };
+  /** The raw request, which `strapi::body` leaves unread for a part. */
+  req: Readable;
   state: { auth?: { strategy?: { name?: string } } };
 }
 
@@ -40,6 +43,17 @@ const checkAuth = (ctx: Context) => {
   if (!API_TOKEN_STRATEGIES.includes(ctx.state.auth?.strategy?.name ?? '')) {
     throw new PluginError(403, 'worker routes accept only an API token');
   }
+};
+
+const PART_TYPE = 'application/octet-stream';
+
+const integer = (ctx: Context, name: string) => {
+  const text = ctx.params[name];
+  const value = Number(text);
+  if (!/^\d+$/.test(text ?? '') || !Number.isSafeInteger(value)) {
+    throw badRequest(`${name} must be an integer`);
+  }
+  return value;
 };
 
 const jobId = (ctx: Context) => {
@@ -91,6 +105,39 @@ const worker = ({ strapi }: { strapi: Core.Strapi }) => {
       const id = jobId(ctx);
       ctx.status = 200;
       ctx.body = await service().heartbeat(id, ctx.request.body, caller(ctx));
+    }),
+
+    files: guarded(async (ctx) => {
+      const id = jobId(ctx);
+      ctx.status = 200;
+      ctx.body = await service().files(id, ctx.request.body);
+    }),
+
+    filePart: guarded(async (ctx) => {
+      if (ctx.request.type.trim().toLowerCase() !== PART_TYPE) {
+        throw new PluginError(415, `a part must be sent as ${PART_TYPE}`);
+      }
+      const id = jobId(ctx);
+      const uploadId = integer(ctx, 'uploadId');
+      const n = integer(ctx, 'n');
+      await service().filePart(id, uploadId, n, ctx.req, ctx.request.headers);
+      ctx.status = 204;
+    }),
+
+    fileComplete: guarded(async (ctx) => {
+      const id = jobId(ctx);
+      const uploadId = integer(ctx, 'uploadId');
+      ctx.status = 200;
+      ctx.body = await service().fileComplete(id, uploadId, ctx.request.body);
+    }),
+
+    complete: guarded(async (ctx) => {
+      const id = jobId(ctx);
+      ctx.status = 202;
+      ctx.body = await service().complete(id, ctx.request.body, {
+        ...caller(ctx),
+        processorId: header(ctx, 'x-svk-processor-id'),
+      });
     }),
 
     fail: guarded(async (ctx) => {

@@ -33,6 +33,7 @@ const setup = () => {
     cancel: vi.fn(),
     start: vi.fn(),
     stop: vi.fn(),
+    wake: vi.fn(),
   };
   Object.assign(services, { settings: settingsService({ strapi }), runner });
   return { strapi, store, runner, query, controller: adminController({ strapi }) };
@@ -64,6 +65,46 @@ describe('PUT /settings route', () => {
 });
 
 describe('updateSettings', () => {
+  it('moves the queued jobs to a new processorMode and wakes the runner', async () => {
+    const { controller, query, runner } = setup();
+    const jobs = [
+      { id: 1, status: 'queued', mode: 'server' },
+      { id: 2, status: 'queued', mode: 'server' },
+      { id: 3, status: 'encoding', mode: 'server' },
+      { id: 4, status: 'claimed', mode: 'remote' },
+      { id: 5, status: 'done', mode: 'server' },
+    ];
+    for (const row of jobs) await query(JOB_UID).create({ data: row });
+    const ctx = makeContext({ ...defaults(), processorMode: 'local-cli' });
+
+    await controller.updateSettings(ctx);
+
+    expect(ctx.status).toBe(200);
+    expect(query(JOB_UID).updateMany).toHaveBeenCalledWith({
+      where: { status: 'queued' },
+      data: { mode: 'local-cli' },
+    });
+    const modes = await query(JOB_UID).findMany({ orderBy: { id: 'asc' } });
+    expect(modes.map((row: any) => row.mode)).toEqual([
+      'local-cli',
+      'local-cli',
+      'server',
+      'remote',
+      'server',
+    ]);
+    expect(runner.wake).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the jobs alone when the processorMode does not change', async () => {
+    const { controller, query, runner } = setup();
+    const ctx = makeContext({ ...defaults(), chunkBytes: 524288 });
+
+    await controller.updateSettings(ctx);
+
+    expect(query(JOB_UID).updateMany).not.toHaveBeenCalled();
+    expect(runner.wake).not.toHaveBeenCalled();
+  });
+
   it('saves and answers the parsed settings', async () => {
     const { controller, store } = setup();
     const ctx = makeContext({ chunkBytes: 524288, unknown: 'dropped' });
@@ -186,6 +227,7 @@ describe('updateSettings', () => {
     const fresh = settingsService({ strapi });
 
     expect(await fresh.get()).toEqual(input);
-    expect(store.get).toHaveBeenCalledTimes(1);
+    // One read of `set` (the mode before the write) and one of the fresh service.
+    expect(store.get).toHaveBeenCalledTimes(2);
   });
 });

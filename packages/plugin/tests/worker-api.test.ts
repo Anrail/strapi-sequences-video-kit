@@ -222,6 +222,7 @@ describe('claim', () => {
       progress: null,
     });
     expect(ctx.storeValues.get('worker')).toMatchObject({ processorId: 'laptop' });
+    expect(ctx.tables.assets[0].status).toBe('processing');
   });
 
   it('accepts a jobId given as digits', async () => {

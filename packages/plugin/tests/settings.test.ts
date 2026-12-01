@@ -171,7 +171,8 @@ describe('parseSettings', () => {
 
 describe('settings service', () => {
   const setup = (stored: unknown) => {
-    const { strapi } = makeStrapi();
+    const { strapi, services: registry } = makeStrapi();
+    registry.runner = { wake: vi.fn() };
     const store = {
       get: vi.fn(async (_query: unknown) => stored),
       set: vi.fn(async (_query: unknown) => {}),

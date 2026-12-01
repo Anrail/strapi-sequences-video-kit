@@ -71,6 +71,10 @@ describe('content API routes', () => {
     ['POST', '/worker/jobs/claim', 'worker.claim'],
     ['POST', '/worker/jobs/:id/heartbeat', 'worker.heartbeat'],
     ['POST', '/worker/jobs/:id/fail', 'worker.fail'],
+    ['POST', '/worker/jobs/:id/files', 'worker.files'],
+    ['PUT', '/worker/jobs/:id/files/:uploadId/parts/:n', 'worker.filePart'],
+    ['POST', '/worker/jobs/:id/files/:uploadId/complete', 'worker.fileComplete'],
+    ['POST', '/worker/jobs/:id/complete', 'worker.complete'],
   ];
 
   it('exposes the sequence route and does not disable auth', () => {
@@ -87,7 +91,7 @@ describe('content API routes', () => {
     expect(hasAction(route.handler)).toBe(true);
   });
 
-  it('lists the four worker routes with their handlers', () => {
+  it('lists the eight worker routes with their handlers', () => {
     expect(contentApiRoutes.routes).toHaveLength(1 + WORKER.length);
     for (const [method, path, handler] of WORKER) {
       const route = (contentApiRoutes.routes as any[]).find((item) => item.path === path);

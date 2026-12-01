@@ -1,9 +1,16 @@
+import { createHash } from 'node:crypto';
+import { createReadStream, promises } from 'node:fs';
+import type { IncomingHttpHeaders } from 'node:http';
+import { dirname, join } from 'node:path';
+import type { Readable } from 'node:stream';
 import type { Core } from '@strapi/strapi';
-import { PROTOCOL, type JobSpec } from 'sequences-video-kit-processor/protocol';
+import { PROTOCOL, validateBundle, type JobSpec } from 'sequences-video-kit-processor/protocol';
 
 import { getConfig } from '../config';
-import { JOB_UID, PLUGIN_ID, UPLOAD_SESSION_UID } from '../constants';
+import { ASSET_UID, JOB_UID, PLUGIN_ID, UPLOAD_SESSION_UID } from '../constants';
 import { FINAL, transition, type LeaseEvent } from '../core/lease';
+import { createStore } from '../core/upload-store';
+import { checkWorkDir as defaultCheckWorkDir } from '../core/workdir';
 import { isExpired, leaseUntil, newLease, redactToken } from '../core/worker-lease';
 import { badRequest, conflict, notFound, PluginError } from '../errors';
 import pkg from '../../../package.json';
@@ -15,6 +22,19 @@ const STAGES = ['claimed', 'encoding', 'uploading'];
 const MAX_WAIT_SECONDS = 25;
 const POLL_MS = 1000;
 const LAST_WORKER_KEY = 'worker';
+/** The name of a bundle file (spec 7.2). */
+const FILE_NAME = /^[a-z0-9][a-z0-9._-]*$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+
+interface OutputSession {
+  id: number;
+  bytes: number | string;
+  partBytes: number;
+  sha256: string;
+  status: string;
+  jobId: number;
+  purpose: string;
+}
 
 interface WorkerJobRow extends JobRow {
   mode?: string;
@@ -33,6 +53,7 @@ interface Dependencies {
   strapi: Core.Strapi;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  checkWorkDir?: typeof defaultCheckWorkDir;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -79,6 +100,7 @@ const worker = ({
   strapi,
   now = Date.now,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  checkWorkDir = defaultCheckWorkDir,
 }: Dependencies) => {
   const jobs = () => strapi.db.query(JOB_UID);
   const sessions = () => strapi.db.query(UPLOAD_SESSION_UID);
@@ -145,7 +167,17 @@ const worker = ({
       where: { id: job.id, status: 'queued', cancelRequested: false },
       data,
     });
-    return count === 1 ? { job: job.spec as JobSpec, lease, leaseSeconds } : undefined;
+    if (count !== 1) return undefined;
+    try {
+      await strapi.db
+        .query(ASSET_UID)
+        .update({ where: { id: job.assetId }, data: { status: 'processing' } });
+    } catch (error) {
+      strapi.log.warn(
+        `[${PLUGIN_ID}] asset ${job.assetId} not set processing: ${messageOf(error)}`
+      );
+    }
+    return { job: job.spec as JobSpec, lease, leaseSeconds };
   };
 
   /** A worker's job when its lease is the one in the row. */
@@ -154,6 +186,43 @@ const worker = ({
     if (!job) throw notFound(`job ${id} not found`);
     if (!job.lease || job.lease !== lease) throw gone();
     return job;
+  };
+
+  /** A worker's job when its lease is the one in the row and the job is still being worked on. */
+  const working = async (id: number, lease: string): Promise<WorkerJobRow> => {
+    const job = await leased(id, lease);
+    if (!LEASED.includes(job.status)) throw gone();
+    return job;
+  };
+
+  const bundleDir = (id: number) => {
+    const { workDir } = getConfig(strapi);
+    if (!workDir) throw conflict('workDir is not configured (set SVK_WORK_DIR)');
+    return join(workDir, 'jobs', String(id), 'bundle');
+  };
+  const filePath = (id: number, output: string, name: string) => join(bundleDir(id), output, name);
+
+  const uploadStore = () => createStore(join(getConfig(strapi).workDir as string, 'uploads'));
+
+  /** The session of a file of this job: `job-output` and not another job's. */
+  const fileSession = async (id: number, uploadId: number): Promise<OutputSession> => {
+    const session: OutputSession | null = await sessions().findOne({
+      where: { id: uploadId, purpose: 'job-output', jobId: id },
+    });
+    if (!session) throw notFound(`upload ${uploadId} not found`);
+    return session;
+  };
+
+  const sizeOf = (path: string) =>
+    promises.stat(path).then(
+      (stats) => (stats.isFile() ? stats.size : undefined),
+      () => undefined
+    );
+
+  const sha256Of = async (path: string): Promise<string> => {
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+    return hash.digest('hex');
   };
 
   const sweep = async (): Promise<void> => {
@@ -295,6 +364,196 @@ const worker = ({
       });
       if (count !== 1) throw gone();
       return { cancel: false, leaseSeconds, status };
+    },
+
+    /** Opens or resumes the upload of one bundle file (D21 item 6). */
+    async files(id: number, input: unknown) {
+      const body = parseBody(input);
+      const lease = requireString(body, 'lease');
+      const job = await working(id, lease);
+
+      const output = requireString(body, 'output');
+      const outputs = (job.spec as JobSpec | undefined)?.outputs ?? [];
+      if (!outputs.some((item) => item.id === output)) {
+        throw badRequest(`output ${output} is not an output of the spec of job ${id}`);
+      }
+      const name = requireString(body, 'name');
+      if (!FILE_NAME.test(name)) throw badRequest(`name must match ${FILE_NAME.source}`);
+      const config = getConfig(strapi);
+      const { bytes } = body;
+      if (!Number.isSafeInteger(bytes) || (bytes as number) < 1) {
+        throw badRequest('bytes must be a positive integer');
+      }
+      if ((bytes as number) > config.maxMasterBytes) {
+        throw badRequest(`bytes must not exceed ${config.maxMasterBytes}`);
+      }
+      const hash = requireString(body, 'sha256');
+      if (!SHA256.test(hash)) throw badRequest('sha256 must be 64 lowercase hex characters');
+
+      const check = await checkWorkDir({
+        workDir: config.workDir,
+        appRoot: strapi.dirs.app.root,
+      });
+      if (!check.ok) throw conflict(`Uploads are off: ${check.reason}`);
+
+      const store = uploadStore();
+      const existing: OutputSession[] = await sessions().findMany({
+        where: { purpose: 'job-output', jobId: id, output, filename: name, sha256: hash },
+        orderBy: { id: 'desc' },
+      });
+      for (const session of existing) {
+        const key = String(session.id);
+        if (session.status === 'open' && (await store.exists(key))) {
+          return {
+            uploadId: session.id,
+            partBytes: session.partBytes,
+            receivedParts: await store.received(key),
+            done: false,
+          };
+        }
+        if (session.status === 'done' && (await sizeOf(filePath(id, output, name))) === bytes) {
+          const parts = Math.ceil((bytes as number) / session.partBytes);
+          return {
+            uploadId: session.id,
+            partBytes: session.partBytes,
+            receivedParts: Array.from({ length: parts }, (_, n) => n),
+            done: true,
+          };
+        }
+      }
+
+      const { partBytes } = config;
+      const session = await sessions().create({
+        data: {
+          purpose: 'job-output',
+          assetId: job.assetId,
+          jobId: id,
+          output,
+          filename: name,
+          mime: 'application/octet-stream',
+          bytes,
+          partBytes,
+          sha256: hash,
+          status: 'open',
+          touchedAt: date(),
+        },
+      });
+      try {
+        await store.create(String(session.id), bytes as number, partBytes);
+      } catch (error) {
+        await sessions().delete({ where: { id: session.id } });
+        throw error;
+      }
+      return { uploadId: session.id as number, partBytes, receivedParts: [], done: false };
+    },
+
+    async filePart(
+      id: number,
+      uploadId: number,
+      n: number,
+      stream: Readable,
+      headers: IncomingHttpHeaders
+    ) {
+      const lease = headers['x-svk-lease'];
+      if (typeof lease !== 'string' || lease === '') throw gone();
+      await working(id, lease);
+      const session = await fileSession(id, uploadId);
+      if (session.status !== 'open') throw conflict(`upload ${uploadId} is ${session.status}`);
+
+      const sha256 = headers['x-part-sha256'] as string | undefined;
+      await uploadStore().writePart(String(uploadId), n, stream, { sha256 });
+      await sessions().update({ where: { id: uploadId }, data: { touchedAt: date() } });
+    },
+
+    async fileComplete(id: number, uploadId: number, input: unknown) {
+      const body = parseBody(input);
+      const lease = requireString(body, 'lease');
+      await working(id, lease);
+      const session = await fileSession(id, uploadId);
+      if (session.status === 'done') return { ok: true };
+      if (session.status !== 'open') throw conflict(`upload ${uploadId} is ${session.status}`);
+
+      const store = uploadStore();
+      const key = String(uploadId);
+      const missingParts = await store.missing(key);
+      if (missingParts.length > 0) throw conflict('missing parts', { missingParts });
+      if ((await sha256Of(store.dataPath(key))) !== session.sha256) {
+        throw badRequest('the sha256 of the file does not match; send it again');
+      }
+
+      const { output, filename } = session as OutputSession & { output: string; filename: string };
+      const target = filePath(id, output, filename);
+      await promises.mkdir(dirname(target), { recursive: true });
+      await promises.rm(target, { force: true });
+      await promises.rename(store.dataPath(key), target);
+      await sessions().update({ where: { id: uploadId }, data: { status: 'done' } });
+      await store.remove(key);
+      return { ok: true };
+    },
+
+    /** Validates the bundle and starts its publish (D21 item 6). */
+    async complete(id: number, input: unknown, caller: Caller & { processorId?: string }) {
+      const body = parseBody(input);
+      const lease = requireString(body, 'lease');
+      const job = await leased(id, lease);
+      if (job.status === 'publishing' || (FINAL as readonly string[]).includes(job.status)) {
+        return { status: job.status };
+      }
+      if (!LEASED.includes(job.status)) throw gone();
+
+      const result = validateBundle(body.bundle);
+      if ('errors' in result)
+        throw badRequest(`the bundle is invalid: ${result.errors.join('; ')}`);
+      const { bundle } = result;
+      if (bundle.jobId !== String(id)) {
+        throw badRequest(`bundle.jobId ${bundle.jobId} is not the id of job ${id}`);
+      }
+      const ids = new Set(
+        ((job.spec as JobSpec | undefined)?.outputs ?? []).map((item) => item.id)
+      );
+      const unknown = bundle.outputs.find((item) => !ids.has(item.id));
+      if (unknown) throw badRequest(`output ${unknown.id} of the bundle is not in the spec`);
+
+      const missing: { output: string; name: string }[] = [];
+      for (const output of bundle.outputs.filter((item) => item.status === 'ok')) {
+        for (const file of output.files ?? []) {
+          const [session]: OutputSession[] = await sessions().findMany({
+            where: {
+              purpose: 'job-output',
+              jobId: id,
+              output: output.id,
+              filename: file.name,
+              sha256: file.sha256,
+              status: 'done',
+            },
+            orderBy: { id: 'desc' },
+            limit: 1,
+          });
+          const size = session ? await sizeOf(filePath(id, output.id, file.name)) : undefined;
+          if (size !== file.bytes) missing.push({ output: output.id, name: file.name });
+        }
+      }
+      if (missing.length > 0) {
+        throw new PluginError(422, 'the bundle names files that were not uploaded', { missing });
+      }
+
+      // Written first: a restart that finds the job publishing must find its bundle too.
+      await promises.mkdir(bundleDir(id), { recursive: true });
+      await promises.writeFile(join(bundleDir(id), 'bundle.json'), JSON.stringify(bundle));
+      const { count } = await jobs().updateMany({
+        where: { id, lease, status: { $in: LEASED } },
+        data: transition(job, { type: 'uploaded' }, options()),
+      });
+      if (count !== 1) throw gone();
+      await recordWorker(caller.processorId ?? 'unknown', caller.processor);
+
+      // The publish takes long: the worker polls the heartbeat for its end.
+      runner()
+        .publishWorkerJob(id)
+        .catch((error: Error) =>
+          strapi.log.error(`[${PLUGIN_ID}] publish of job ${id}: ${messageOf(error)}`)
+        );
+      return { status: 'publishing' };
     },
 
     async fail(id: number, input: unknown, { token = '' }: Caller) {

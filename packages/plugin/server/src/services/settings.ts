@@ -107,8 +107,17 @@ const settings = ({ strapi }: { strapi: Core.Strapi }) => {
 
     async set(input: unknown): Promise<Settings> {
       const parsed = parseOrReject(input);
+      // Read before the write; a service that was not asked yet reads the store.
+      const previous = cache ?? (await load());
       await store().set({ key: KEY, value: parsed });
       cache = parsed;
+      // Queued jobs follow the mode; active ones keep theirs.
+      if (previous.processorMode !== parsed.processorMode) {
+        await strapi.db
+          .query(JOB_UID)
+          .updateMany({ where: { status: 'queued' }, data: { mode: parsed.processorMode } });
+        strapi.plugin(PLUGIN_ID).service('runner').wake();
+      }
       return cache;
     },
 

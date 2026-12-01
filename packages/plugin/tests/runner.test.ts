@@ -1266,6 +1266,108 @@ describe('start and stop', () => {
   });
 });
 
+describe('worker jobs', () => {
+  it.each(['local-cli', 'remote'])(
+    'recovers a %s job left publishing with its bundle',
+    async (mode) => {
+      const { runner, addJob, job, asset, publish, spawn } = setup();
+      addJob(1, { status: 'publishing', mode });
+      await writeBundle(1);
+
+      await runner.recover();
+
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(job(1).status).toBe('done');
+      expect(asset(1).status).toBe('ready');
+      expect(await exists(jobDir(1))).toBe(false);
+      expect(spawn).not.toHaveBeenCalled();
+    }
+  );
+
+  it('queues a worker job left publishing without a bundle again, as lost', async () => {
+    const { runner, addJob, job, publish } = setup();
+    addJob(1, { status: 'publishing', mode: 'local-cli', attempts: 1 });
+
+    await runner.recover();
+
+    expect(job(1)).toMatchObject({ status: 'queued', attempts: 2 });
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it.each(['claimed', 'encoding', 'uploading'])(
+    'leaves a worker job in %s to the lease sweep',
+    async (status) => {
+      const { runner, addJob, job, publish } = setup();
+      addJob(1, { status, mode: 'remote', attempts: 1 });
+
+      await runner.recover();
+
+      expect(job(1)).toMatchObject({ status, attempts: 1 });
+      expect(publish).not.toHaveBeenCalled();
+    }
+  );
+
+  it('publishes a publishing worker job without taking the server slot', async () => {
+    const { runner, addJob, job, asset, publish, strapi, spawned } = setup();
+    addJob(2);
+    runner.start();
+    const child = await spawned();
+    addJob(1, { status: 'publishing', mode: 'local-cli' });
+    await writeBundle(1);
+
+    await runner.publishWorkerJob(1);
+
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(job(1).status).toBe('done');
+    expect(asset(1).status).toBe('ready');
+    expect(strapi.eventHub.emit).toHaveBeenCalledTimes(1);
+    expect(await exists(jobDir(1))).toBe(false);
+    // The slot still belongs to the server job: a cancel reaches its child.
+    await runner.cancel(2);
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+  });
+
+  it('does not publish a job that is not publishing, and never throws', async () => {
+    const { runner, addJob, job, publish } = setup();
+    addJob(1, { status: 'encoding', mode: 'local-cli' });
+
+    await expect(runner.publishWorkerJob(1)).resolves.toBeUndefined();
+    await expect(runner.publishWorkerJob(99)).resolves.toBeUndefined();
+
+    expect(job(1).status).toBe('encoding');
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it('releases the lease of a worker job that the publish queued again', async () => {
+    const { runner, addJob, job, publish } = setup();
+    addJob(1, {
+      status: 'publishing',
+      mode: 'local-cli',
+      attempts: 0,
+      lease: 'held',
+      leaseUntil: new Date(START),
+      claimedBy: 'laptop',
+    });
+    await writeBundle(1);
+    publish.mockRejectedValueOnce(new Error('disk full'));
+
+    await runner.publishWorkerJob(1);
+
+    expect(job(1)).toMatchObject({ status: 'queued', attempts: 1, lease: null, claimedBy: null });
+  });
+
+  it('logs a failure of the publish instead of throwing', async () => {
+    const { runner, addJob, job, publish } = setup();
+    addJob(1, { status: 'publishing', mode: 'local-cli', attempts: 2 });
+    await writeBundle(1);
+    publish.mockRejectedValueOnce(new Error('disk full'));
+
+    await expect(runner.publishWorkerJob(1)).resolves.toBeUndefined();
+
+    expect(job(1).status).toBe('failed');
+  });
+});
+
 describe('bootstrap and destroy', () => {
   const boot = (mode = 'server') => {
     const context = setup();
@@ -1283,12 +1385,12 @@ describe('bootstrap and destroy', () => {
     expect(fakeRunner.start).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['local-cli', 'remote'])('does not start it in %s mode', async (mode) => {
+  it.each(['local-cli', 'remote'])('starts it in %s mode too', async (mode) => {
     const { strapi, fakeRunner } = boot(mode);
 
     await bootstrap({ strapi });
 
-    expect(fakeRunner.start).not.toHaveBeenCalled();
+    expect(fakeRunner.start).toHaveBeenCalledTimes(1);
   });
 
   it('does not start it without a usable work dir', async () => {

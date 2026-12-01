@@ -34,6 +34,7 @@ interface AssetRow {
 interface SessionRow {
   id: number;
   assetId: number;
+  purpose?: string;
   touchedAt: string | Date;
 }
 
@@ -80,7 +81,9 @@ const cleanup = ({ strapi, checkWorkDir = defaultCheckWorkDir }: Dependencies) =
   const expireUploads = async (limit: number, store: Store | undefined) => {
     const where = { status: { $in: EXPIRABLE_SESSIONS } };
     const unfinished: SessionRow[] = await sessions().findMany({ where });
-    for (const { id, assetId } of unfinished.filter((row) => isBefore(row.touchedAt, limit))) {
+    for (const { id, assetId, purpose } of unfinished.filter((row) =>
+      isBefore(row.touchedAt, limit)
+    )) {
       await attempt(`upload ${id}`, async () => {
         // The claim comes first: a session that is being stored keeps its file.
         const { count } = await sessions().updateMany({
@@ -88,10 +91,13 @@ const cleanup = ({ strapi, checkWorkDir = defaultCheckWorkDir }: Dependencies) =
           data: { status: 'expired' },
         });
         if (count !== 1) return;
-        await assets().update({
-          where: { id: assetId, status: 'uploading' },
-          data: { status: 'draft' },
-        });
+        // A file of a worker's job says nothing about the status of the asset.
+        if (purpose === 'master') {
+          await assets().update({
+            where: { id: assetId, status: 'uploading' },
+            data: { status: 'draft' },
+          });
+        }
         await store?.remove(String(id));
       });
     }

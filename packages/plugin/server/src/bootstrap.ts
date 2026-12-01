@@ -38,12 +38,10 @@ const isWorkDirUsable = async (strapi: Core.Strapi): Promise<boolean> => {
   }
 };
 
-/** Starts the job runner in `server` mode; never fails the boot. */
+/** Starts the job runner, in every mode; never fails the boot. */
 const startRunner = async (strapi: Core.Strapi) => {
   try {
-    const plugin = strapi.plugin(PLUGIN_ID);
-    const { processorMode } = await plugin.service('settings').get();
-    if (processorMode === 'server') await plugin.service('runner').start();
+    await strapi.plugin(PLUGIN_ID).service('runner').start();
   } catch (error) {
     strapi.log.error(`[${PLUGIN_ID}] the job runner did not start: ${(error as Error).message}`);
   }
