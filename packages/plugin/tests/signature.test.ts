@@ -1,0 +1,116 @@
+import { createHash } from 'node:crypto';
+import { RECIPE_VERSION, type Output } from 'sequences-video-kit-processor/protocol';
+import { describe, expect, it } from 'vitest';
+
+import { DEFAULT_SETTINGS } from '../server/src/core/settings';
+import { canonicalJson, diffVariants, signatureOf } from '../server/src/core/signature';
+import { desiredOutputs, type Asset } from '../server/src/core/spec';
+
+const asset: Asset = {
+  kind: 'sequence',
+  common: { fps: 30 },
+  presetIds: ['720', '1920'],
+};
+
+const signatures = (target: Asset) =>
+  Object.fromEntries(
+    desiredOutputs(target, DEFAULT_SETTINGS).map((output) => [
+      output.id,
+      signatureOf(output, target.common),
+    ])
+  );
+
+/** One live variant per desired output, as a publisher would record them. */
+const upToDate = (target: Asset) =>
+  Object.entries(signatures(target)).map(([outputId, signature]) => ({ outputId, signature }));
+
+describe('canonicalJson', () => {
+  it('sorts object keys recursively and keeps the order of arrays', () => {
+    const value = { b: [{ d: 1, c: 2 }, 3, 1], a: { f: null, e: 'x' } };
+
+    expect(canonicalJson(value)).toBe('{"a":{"e":"x","f":null},"b":[{"c":2,"d":1},3,1]}');
+  });
+});
+
+describe('signatureOf', () => {
+  const output: Output = { id: 'fallback', type: 'mp4', maxWidth: 720, crf: 26 };
+
+  it('is the sha256 of the output, the frame rate and the recipe version', () => {
+    const json =
+      `{"fps":30,"output":{"crf":26,"id":"fallback","maxWidth":720,"type":"mp4"},` +
+      `"recipe":${RECIPE_VERSION}}`;
+
+    expect(signatureOf(output, { fps: 30 })).toBe(createHash('sha256').update(json).digest('hex'));
+  });
+
+  it('treats a missing common frame rate as null', () => {
+    expect(signatureOf(output, undefined)).toBe(signatureOf(output, {}));
+    expect(signatureOf(output, null)).toBe(signatureOf(output, {}));
+    expect(signatureOf(output, {})).not.toBe(signatureOf(output, { fps: 30 }));
+  });
+
+  it('ignores the key order of the output', () => {
+    const reordered: Output = { crf: 26, maxWidth: 720, type: 'mp4', id: 'fallback' };
+
+    expect(signatureOf(reordered, { fps: 30 })).toBe(signatureOf(output, { fps: 30 }));
+  });
+
+  it('changes with the recipe number', () => {
+    expect(signatureOf(output, {}, RECIPE_VERSION)).toBe(signatureOf(output, {}));
+    expect(signatureOf(output, {}, RECIPE_VERSION + 1)).not.toBe(signatureOf(output, {}));
+  });
+
+  it('changes only for the output whose crf is overridden', () => {
+    const before = signatures(asset);
+    const after = signatures({ ...asset, overrides: { crf: { '1920-h265': 30 } } });
+
+    expect(Object.keys(after)).toEqual(Object.keys(before));
+    expect(Object.keys(after).filter((id) => after[id] !== before[id])).toEqual(['1920-h265']);
+  });
+});
+
+describe('diffVariants', () => {
+  it('reports every desired output as missing for an asset without variants', () => {
+    const diff = diffVariants(asset, DEFAULT_SETTINGS);
+
+    expect(diff).toEqual({
+      missing: desiredOutputs(asset, DEFAULT_SETTINGS),
+      stale: [],
+      obsolete: [],
+    });
+  });
+
+  it('reports nothing for an up to date asset', () => {
+    const diff = diffVariants({ ...asset, variants: upToDate(asset) }, DEFAULT_SETTINGS);
+
+    expect(diff).toEqual({ missing: [], stale: [], obsolete: [] });
+  });
+
+  it('classifies a missing, a stale and an obsolete variant and ignores retired ones', () => {
+    const variants = upToDate(asset)
+      .filter(({ outputId }) => outputId !== '720-h264')
+      .map((variant) =>
+        variant.outputId === '1920-h264' ? { ...variant, signature: 'old' } : variant
+      );
+    const retiredAt = '2026-12-01T00:00:00.000Z';
+
+    const diff = diffVariants(
+      {
+        ...asset,
+        variants: [
+          ...variants,
+          { outputId: '1280-h264', signature: 'old' },
+          // Retired: neither makes 720-h264 live nor counts as obsolete or stale.
+          { outputId: '720-h264', signature: signatures(asset)['720-h264'], retiredAt },
+          { outputId: '2560-h264', signature: 'old', retiredAt },
+          { outputId: 'poster', signature: 'old', retiredAt },
+        ],
+      },
+      DEFAULT_SETTINGS
+    );
+
+    expect(diff.missing.map(({ id }) => id)).toEqual(['720-h264']);
+    expect(diff.stale.map(({ id }) => id)).toEqual(['1920-h264']);
+    expect(diff.obsolete).toEqual(['1280-h264']);
+  });
+});
