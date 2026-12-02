@@ -16,8 +16,10 @@ import { useIntl } from 'react-intl';
 import { Link, useNavigate } from 'react-router-dom';
 
 import type { AssetRow } from '../api';
-import { formatBytes, formatDimensions, statusTone, variantLabel } from '../utils/format';
+import { assetStatus } from '../utils/encodeControls';
+import { formatBytes, formatDimensions, formatFps, variantLabel } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
+import { EncodeButton } from './EncodeButton';
 import { ToneBadge } from './ToneBadge';
 
 const COLUMNS = [
@@ -37,10 +39,12 @@ interface Props {
   assets: AssetRow[];
   canManage: boolean;
   onResume: (asset: AssetRow) => void;
+  /** Called after a start or a stop, to read the assets again. */
+  onChanged: () => void;
 }
 
 /** The gallery as a table: one line per asset, for when there are many. */
-export const AssetTable = ({ assets, canManage, onResume }: Props) => {
+export const AssetTable = ({ assets, canManage, onResume, onChanged }: Props) => {
   const { formatMessage, formatNumber } = useIntl();
   const t = (id: string, values?: Record<string, string | number>) =>
     formatMessage({ id: getTranslation(id) }, values);
@@ -67,9 +71,10 @@ export const AssetTable = ({ assets, canManage, onResume }: Props) => {
           const { job, status } = asset;
           const sizes = asset.variantIds.filter((id) => !PLAIN_OUTPUTS.includes(id));
           const failed = status === 'failed' || status === 'broken';
+          const badge = assetStatus(status, asset.hasMaster);
           const facts = [
             formatDimensions(asset.width, asset.height),
-            asset.fps ? decimal(asset.fps) : '—',
+            formatFps(asset.fps),
             asset.duration ? t('card.seconds', { seconds: decimal(asset.duration) }) : '—',
             asset.frames === null ? '—' : formatNumber(asset.frames),
           ];
@@ -121,7 +126,7 @@ export const AssetTable = ({ assets, canManage, onResume }: Props) => {
               </Td>
               <Td>
                 <Flex gap={1} wrap="wrap">
-                  <ToneBadge tone={statusTone(status)}>{t(`status.${status}`)}</ToneBadge>
+                  <ToneBadge tone={badge.tone}>{t(`status.${badge.label}`)}</ToneBadge>
                   {asset.outdated && <ToneBadge tone="warning">{t('card.outdated')}</ToneBadge>}
                   {job && (
                     <Typography variant="pi" textColor="neutral600">
@@ -155,6 +160,7 @@ export const AssetTable = ({ assets, canManage, onResume }: Props) => {
                     {t('card.resume')}
                   </Button>
                 )}
+                {canManage && <EncodeButton asset={asset} onChanged={onChanged} />}
               </Td>
             </Tr>
           );

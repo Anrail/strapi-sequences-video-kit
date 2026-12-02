@@ -72,6 +72,10 @@ export const formatDuration = (seconds: number): string => {
   return minutes ? `${hours} h ${minutes} min` : `${hours} h`;
 };
 
+/** `30 fps`, `29.97 fps`; a dash while the frame rate is unknown. */
+export const formatFps = (fps: number | null | undefined): string =>
+  fps ? `${Number(fps.toFixed(2))} fps` : '—';
+
 /** `1920-h264` as `1920 h264`. */
 export const variantLabel = (id: string): string => id.replace(/-(h264|h265)$/, ' $1');
 

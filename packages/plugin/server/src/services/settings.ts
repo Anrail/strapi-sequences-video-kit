@@ -132,6 +132,8 @@ const settings = ({ strapi }: { strapi: Core.Strapi }) => {
 
       const impact = { assets: 0, toCreate: 0, toReencode: 0, obsolete: 0, estimatedSeconds: 0 };
       for (const asset of found) {
+        // Ready to encode, not outdated: it waits for its own start (D22).
+        if (!(asset.variants ?? []).some((variant) => !variant.retiredAt)) continue;
         const { missing, stale, obsolete } = diffVariants(asset, parsed);
         if (missing.length || stale.length) impact.assets += 1;
         impact.toCreate += missing.length;

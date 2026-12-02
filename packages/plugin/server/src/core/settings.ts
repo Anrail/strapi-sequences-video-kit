@@ -26,6 +26,8 @@ export interface Settings {
   processorMode: ProcessorMode;
   sequencePresets: SequencePreset[];
   chunkBytes: number;
+  /** The frame rate a sequence is re-timed to when its master is faster (D22). */
+  sequenceFps: number;
   fallback: { maxWidth: number; crf: number };
   streamLadder: HlsOutput['ladder'];
   streamSmallHeight: number;
@@ -52,6 +54,7 @@ export const DEFAULT_SETTINGS: Settings = {
     preset(2560, true, false),
   ],
   chunkBytes: 1048576,
+  sequenceFps: 30,
   fallback: { maxWidth: 720, crf: 26 },
   streamLadder: [
     { height: 480, crf: 26, maxrateKbps: 1200 },
@@ -173,6 +176,9 @@ const CHECKS: Record<keyof Settings, (value: unknown, errors: string[]) => void>
     if (!isInt(value, 262144, 16777216)) {
       errors.push('chunkBytes must be an integer from 262144 to 16777216');
     }
+  },
+  sequenceFps: (value, errors) => {
+    if (!isInt(value, 1, 60)) errors.push('sequenceFps must be an integer from 1 to 60');
   },
   fallback: (value, errors) => {
     if (!isObject(value)) {

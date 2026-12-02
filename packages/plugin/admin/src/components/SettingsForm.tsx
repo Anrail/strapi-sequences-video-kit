@@ -1,16 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { ChangeEvent, ReactNode } from 'react';
-import {
-  Box,
-  Button,
-  Divider,
-  Field,
-  Flex,
-  Loader,
-  Radio,
-  TextInput,
-  Typography,
-} from '@strapi/design-system';
+import type { ReactNode } from 'react';
+import { Box, Button, Divider, Flex, Grid, Loader, Radio, Typography } from '@strapi/design-system';
 import { useFetchClient, useNotification } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
 
@@ -19,6 +9,7 @@ import type { BulkEncodeResult, Impact, ProcessorMode, Settings } from '../api';
 import { getTranslation } from '../utils/getTranslation';
 import { AVAILABLE_MODES, toForm, toSettings, validateForm } from '../utils/settingsForm';
 import type { SettingsForm as FormState } from '../utils/settingsForm';
+import { NumberField } from './EncodingSettingsFields';
 import { ImpactDialog } from './ImpactDialog';
 import { LocalCliGuide, useServerUrl } from './LocalCliGuide';
 import { PresetsEditor } from './PresetsEditor';
@@ -47,28 +38,11 @@ const Panel = ({ title, children }: { title: string; children: ReactNode }) => (
 /** Asks the server for its address only while the guide is shown. */
 const ModeGuide = () => <LocalCliGuide serverUrl={useServerUrl()} />;
 
-interface TextFieldProps {
-  name: string;
-  label: string;
-  value: string;
-  error?: string;
-  disabled: boolean;
-  onChange: (value: string) => void;
-}
-
-const TextField = ({ name, label, value, error, disabled, onChange }: TextFieldProps) => (
-  <Box width="24rem">
-    <Field.Root name={name} error={error}>
-      <Field.Label>{label}</Field.Label>
-      <TextInput
-        inputMode="numeric"
-        value={value}
-        disabled={disabled}
-        onChange={(event: ChangeEvent<HTMLInputElement>) => onChange(event.target.value)}
-      />
-      <Field.Error />
-    </Field.Root>
-  </Box>
+/** One field of a row of two. */
+const Half = ({ children }: { children: ReactNode }) => (
+  <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
+    {children}
+  </Grid.Item>
 );
 
 /** The editable settings of spec 3.2; read-only without the permission to save them. */
@@ -204,32 +178,63 @@ export const SettingsForm = ({ canEdit }: { canEdit: boolean }) => {
         />
       </Panel>
       <Panel title={t('encoding.title')}>
-        <Flex alignItems="flex-start" gap={4} wrap="wrap">
-          <TextField
-            name="chunkBytes"
-            label={t('encoding.chunk')}
-            value={form.chunkKiB}
-            error={message('chunkBytes')}
-            disabled={disabled}
-            onChange={(chunkKiB) => change({ ...form, chunkKiB })}
-          />
-          <TextField
-            name="fallback.maxWidth"
-            label={t('encoding.fallbackWidth')}
-            value={form.fallback.maxWidth}
-            error={message('fallback.maxWidth')}
-            disabled={disabled}
-            onChange={(maxWidth) => change({ ...form, fallback: { ...form.fallback, maxWidth } })}
-          />
-          <TextField
-            name="fallback.crf"
-            label={t('encoding.fallbackCrf')}
-            value={form.fallback.crf}
-            error={message('fallback.crf')}
-            disabled={disabled}
-            onChange={(crf) => change({ ...form, fallback: { ...form.fallback, crf } })}
-          />
+        <Grid.Root gap={4}>
+          <Half>
+            <NumberField
+              name="sequenceFps"
+              label={t('encoding.fps')}
+              hint={t('hint.fps')}
+              value={form.sequenceFps}
+              error={message('sequenceFps')}
+              disabled={disabled}
+              onChange={(sequenceFps) => change({ ...form, sequenceFps })}
+            />
+          </Half>
+          <Half>
+            <NumberField
+              name="chunkBytes"
+              label={t('encoding.chunk')}
+              hint={t('hint.chunk')}
+              value={form.chunkKiB}
+              error={message('chunkBytes')}
+              disabled={disabled}
+              onChange={(chunkKiB) => change({ ...form, chunkKiB })}
+            />
+          </Half>
+        </Grid.Root>
+        <Divider />
+        <Flex direction="column" alignItems="stretch" gap={1}>
+          <Typography variant="delta" tag="h3">
+            {t('encoding.fallback')}
+          </Typography>
+          <Typography variant="pi" textColor="neutral600">
+            {t('hint.fallback')}
+          </Typography>
         </Flex>
+        <Grid.Root gap={4}>
+          <Half>
+            <NumberField
+              name="fallback.maxWidth"
+              label={t('encoding.fallbackWidth')}
+              hint={t('hint.fallbackWidth')}
+              value={form.fallback.maxWidth}
+              error={message('fallback.maxWidth')}
+              disabled={disabled}
+              onChange={(maxWidth) => change({ ...form, fallback: { ...form.fallback, maxWidth } })}
+            />
+          </Half>
+          <Half>
+            <NumberField
+              name="fallback.crf"
+              label={t('encoding.fallbackCrf')}
+              hint={t('hint.fallbackCrf')}
+              value={form.fallback.crf}
+              error={message('fallback.crf')}
+              disabled={disabled}
+              onChange={(crf) => change({ ...form, fallback: { ...form.fallback, crf } })}
+            />
+          </Half>
+        </Grid.Root>
       </Panel>
       <Panel title={t('snippets.title')}>
         {SNIPPETS.map((kind) => (
@@ -262,7 +267,7 @@ export const SettingsForm = ({ canEdit }: { canEdit: boolean }) => {
           })}
         </Radio.Group>
         <Typography variant="pi" textColor="neutral600">
-          {t('mode.switchNote')}
+          {t('hint.processorMode')}
         </Typography>
         {form.processorMode === 'local-cli' && (
           <>

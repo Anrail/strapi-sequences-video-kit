@@ -57,6 +57,8 @@ export interface AssetRow {
   status: AssetStatus;
   error: string | null;
   posterUrl: string | null;
+  /** Whether a master is recorded, so that the asset can be encoded. */
+  hasMaster: boolean;
   width: number | null;
   height: number | null;
   /** The frame rate of the sequence (the master's, capped). */
@@ -74,13 +76,38 @@ export interface AssetRow {
   job: ActiveJob | null;
 }
 
+/** The per-asset encoding settings (spec 3.2); a missing key takes the default. */
+export interface AssetOverrides {
+  /** Integer 1 to 60. */
+  fps?: number;
+  /** By output id (`<presetId>-h264`, `<presetId>-h265`, `fallback`). */
+  crf?: Record<string, number>;
+  posterTime?: number;
+  /** By preset id. */
+  codecs?: Record<string, { h264?: boolean; h265?: boolean }>;
+  /** By preset id. */
+  gop?: Record<string, number>;
+  chunkBytes?: number;
+  fallback?: { enabled?: boolean; maxWidth?: number };
+  audio?: boolean;
+  mode?: string;
+}
+
+/** The defaults the per-asset form shows as placeholders. */
+export interface EncodingDefaults {
+  fps: number;
+  chunkBytes: number;
+  fallback: { maxWidth: number; crf: number };
+  presets: SequencePreset[];
+}
+
 /** The body of `POST /assets`. */
 export interface CreateAsset {
   kind: AssetKind;
   title: string;
   slug?: string;
   presetIds?: string[];
-  overrides?: { crf?: Record<string, number>; posterTime?: number };
+  overrides?: AssetOverrides;
   /** A Media Library video as the master; no upload follows. */
   sourceFileId?: number;
 }
@@ -170,15 +197,16 @@ export interface AssetDetail {
   } | null;
   common: { fps?: number } | null;
   presetIds: string[] | null;
-  overrides: {
-    crf?: Record<string, number>;
-    posterTime?: number;
-    audio?: boolean;
-    mode?: string;
-  } | null;
+  overrides: AssetOverrides | null;
   variants: Variant[];
   diff: VariantDiff;
   outdated: boolean;
+  /** The frame rate is fixed: the asset has a live sequence variant. */
+  fpsLocked: boolean;
+  /** The frame rate a start would use now; null until the master is probed. */
+  fps: number | null;
+  frames: number | null;
+  defaults: EncodingDefaults;
   noMaster: boolean;
   posterUrl: string | null;
   fallbackUrl: string | null;
@@ -262,6 +290,8 @@ export interface Settings {
   processorMode: ProcessorMode;
   sequencePresets: SequencePreset[];
   chunkBytes: number;
+  /** The frame rate a sequence is re-timed to when its master is faster. */
+  sequenceFps: number;
   fallback: { maxWidth: number; crf: number };
   streamLadder: { height: number; crf: number; maxrateKbps: number }[];
   streamSmallHeight: number;

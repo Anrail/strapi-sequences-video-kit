@@ -30,6 +30,13 @@ describe('toForm and toSettings', () => {
     expect(toSettings(toForm(settings))).toEqual(settings);
   });
 
+  it('carry the frame rate of a sequence', () => {
+    const settings = changed((s) => (s.sequenceFps = 24));
+
+    expect(toForm(settings).sequenceFps).toBe('24');
+    expect(toSettings(toForm(settings))).toEqual(settings);
+  });
+
   it('show the chunk size in KiB and store it in bytes', () => {
     const form = toForm(defaults());
 
@@ -94,6 +101,9 @@ describe('validateForm', () => {
       'sequencePresets[0].h265.crf',
       changed((s) => (s.sequencePresets[0].h265.crf = 52)),
     ],
+    ['a frame rate of 0', 'sequenceFps', changed((s) => (s.sequenceFps = 0))],
+    ['a frame rate of 61', 'sequenceFps', changed((s) => (s.sequenceFps = 61))],
+    ['a fractional frame rate', 'sequenceFps', changed((s) => (s.sequenceFps = 29.97))],
     ['chunkBytes 1000', 'chunkBytes', changed((s) => (s.chunkBytes = 1000))],
     ['chunkBytes over the limit', 'chunkBytes', changed((s) => (s.chunkBytes = 16777217))],
     ['an odd fallback width', 'fallback.maxWidth', changed((s) => (s.fallback.maxWidth = 721))],

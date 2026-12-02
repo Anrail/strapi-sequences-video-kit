@@ -61,7 +61,7 @@ const uploads = ({ strapi, checkWorkDir = defaultCheckWorkDir }: Dependencies) =
     return session;
   };
 
-  /** What follows the last part: probe, store and enqueue (spec 10.3), in the background. */
+  /** What follows the last part: probe and store the master (spec 10.3, D22), in the background. */
   const afterAssembled = (id: number): void => {
     const finalise = async () => strapi.plugin(PLUGIN_ID).service('assets').finaliseMaster(id);
     finalise().catch((error: Error) => {
@@ -139,7 +139,8 @@ const uploads = ({ strapi, checkWorkDir = defaultCheckWorkDir }: Dependencies) =
         where: { assetId, status: { $in: ACTIVE_STATUSES } },
       });
       if (active) throw conflict(`upload ${active.id} of this asset is not finished`);
-      // A replacement queues a job of its own: one job per asset (spec 9.1).
+      // A replacement marks the variants stale while a job may be publishing them: one job per
+      // asset at a time (spec 9.1), and none is queued by the replacement itself (D22).
       if (asset.sourceFileId) {
         const busy = await strapi.db
           .query(JOB_UID)

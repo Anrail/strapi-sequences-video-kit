@@ -62,7 +62,10 @@ export const diffVariants = (
     missing: desired.filter((output) => !live.has(output.id)),
     stale: desired.flatMap((output) => {
       const variant = live.get(output.id);
-      if (!variant || variant.signature === signatureOf(output, asset.common)) return [];
+      if (!variant) return [];
+      // The master was replaced after it was encoded, whatever its signature says.
+      if (variant.staleReason === 'master') return [{ id: output.id, changed: ['master'] }];
+      if (variant.signature === signatureOf(output, asset.common)) return [];
       return [{ id: output.id, changed: changedKeys(output, variant.output) }];
     }),
     obsolete: [...live.keys()].filter((outputId) => !desiredIds.has(outputId)),

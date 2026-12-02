@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { ChangeEvent, ReactNode } from 'react';
 import {
+  Accordion,
   Button,
-  Checkbox,
   Dialog,
   Field,
   Flex,
@@ -12,6 +12,7 @@ import {
 } from '@strapi/design-system';
 import { useFetchClient } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
+import { useNavigate } from 'react-router-dom';
 
 import { ASSETS_URL, SETTINGS_URL, errorMessage } from '../api';
 import type {
@@ -19,18 +20,18 @@ import type {
   AssetRow,
   CreateAsset,
   CreatedAsset,
-  SequencePreset,
+  EncodingDefaults,
   Settings,
 } from '../api';
-import { buildOverrides, outputIds, validateOverrides } from '../utils/createForm';
+import { toForm, toValues, validateEncoding } from '../utils/encodingForm';
+import type { EncodingForm } from '../utils/encodingForm';
 import { getTranslation } from '../utils/getTranslation';
+import { EncodingSettingsFields } from './EncodingSettingsFields';
 import { MediaPicker } from './MediaPicker';
 import type { PickedFile } from './MediaPicker';
 import { UploadField } from './UploadField';
 
 const FILE_ID = 'svk-create-master';
-const PRESETS_ID = 'svk-create-presets';
-const CODECS = ['h264', 'h265'] as const;
 const MAX_SLUG_BASE = 60;
 
 const trimDashes = (text: string) => text.replace(/^-+|-+$/g, '');
@@ -116,10 +117,11 @@ interface CreateDialogProps {
   onClose: () => void;
 }
 
-/** A new asset and the upload of its master (spec 12.2). */
+/** A new asset and the upload of its master (spec 12.2); nothing is encoded yet (D22). */
 export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
   const t = useTranslate();
   const { get, post } = useFetchClient();
+  const navigate = useNavigate();
 
   const [title, setTitle] = useState('');
   /** Null while the slug follows the title. */
@@ -127,11 +129,10 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
   const [file, setFile] = useState<File | null>(null);
   const [fromLibrary, setFromLibrary] = useState(false);
   const [picked, setPicked] = useState<PickedFile | null>(null);
-  const [crf, setCrf] = useState<Record<string, string>>({});
-  const [posterTime, setPosterTime] = useState('');
-  const [presets, setPresets] = useState<SequencePreset[] | null>(null);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [presetsFailed, setPresetsFailed] = useState(false);
+  const [form, setForm] = useState<EncodingForm>(() => toForm({}, []));
+  /** The placeholders of the advanced fields; null without the permission to read the settings. */
+  const [defaults, setDefaults] = useState<EncodingDefaults | null>(null);
+  const [defaultsFailed, setDefaultsFailed] = useState(false);
   const [creating, setCreating] = useState(false);
   const [assetId, setAssetId] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -139,17 +140,10 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
 
   const slug = editedSlug ?? (title.trim() ? slugify(title) : '');
   const hasPresets = kind === 'sequence';
-  const presetsPending = hasPresets && !presets && !presetsFailed;
-  // The server reads an empty list as "every preset".
-  const noPreset = presets !== null && selected.length === 0;
+  const defaultsPending = hasPresets && !defaults && !defaultsFailed;
   const locked = creating || assetId !== null;
-  const outputs = presets ? outputIds(presets, selected) : [];
-  // Only the outputs that are being created can carry an override.
-  const form = {
-    crf: Object.fromEntries(outputs.flatMap(({ id }) => (id in crf ? [[id, crf[id]]] : []))),
-    posterTime,
-  };
-  const problems = validateOverrides(form);
+  const presets = defaults?.presets ?? [];
+  const problems = validateEncoding(form, presets, kind);
   const hasSource = fromLibrary ? picked !== null : file !== null;
 
   useEffect(() => {
@@ -158,35 +152,43 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
     get<{ data: Settings }>(SETTINGS_URL)
       .then(({ data }) => {
         if (stopped) return;
-        const { sequencePresets } = data.data;
-        setPresets(sequencePresets);
-        setSelected(sequencePresets.filter(({ enabled }) => enabled).map(({ id }) => id));
+        const { sequenceFps, chunkBytes, fallback, sequencePresets } = data.data;
+        setDefaults({ fps: sequenceFps, chunkBytes, fallback, presets: sequencePresets });
+        // Nothing can have been typed yet: the fields wait for the defaults.
+        setForm(toForm({}, sequencePresets));
       })
       .catch(() => {
         // Reading the settings needs its own permission; the server then picks the presets.
-        if (!stopped) setPresetsFailed(true);
+        if (!stopped) setDefaultsFailed(true);
       });
     return () => {
       stopped = true;
     };
   }, [get, hasPresets]);
 
+  /** The asset page, where the encoding is started. */
+  const openAsset = (id: number) => {
+    onClose();
+    navigate(`assets/${id}`);
+  };
+
   const create = async () => {
     setCreating(true);
     setError(null);
     try {
+      const { presetIds, overrides } = toValues(form, presets, kind);
       const body: CreateAsset = {
         kind,
         title: title.trim(),
         slug: slug || undefined,
-        presetIds: presets ? selected : undefined,
-        overrides: buildOverrides(form),
+        presetIds: presetIds ?? undefined,
+        overrides: Object.keys(overrides).length > 0 ? overrides : undefined,
         sourceFileId: fromLibrary ? picked?.id : undefined,
       };
       const { data } = await post<{ data: CreatedAsset }>(ASSETS_URL, body);
       if (fromLibrary) {
-        // Nothing to upload: the asset is already queued.
-        onClose();
+        // Nothing to upload: the asset has its master and is ready to encode.
+        openAsset(data.data.id);
         return;
       }
       setAssetId(data.data.id);
@@ -194,17 +196,6 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
       setError(errorMessage(err, t('create.error')));
     }
     setCreating(false);
-  };
-
-  const presetLabel = (preset: SequencePreset) => {
-    const label = t('create.preset', {
-      id: preset.id,
-      width: String(preset.maxWidth),
-      codecs: CODECS.filter((codec) => preset[codec].enabled)
-        .map((codec) => t(`presets.${codec}`))
-        .join(', '),
-    });
-    return preset.enabled ? label : t('create.presetOff', { preset: label });
   };
 
   return (
@@ -219,11 +210,7 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
             onClick={() => void create()}
             loading={creating}
             disabled={
-              !title.trim() ||
-              !hasSource ||
-              presetsPending ||
-              noPreset ||
-              Object.keys(problems).length > 0
+              !title.trim() || !hasSource || defaultsPending || Object.keys(problems).length > 0
             }
           >
             {t('create.submit')}
@@ -289,76 +276,34 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
             )}
           </Flex>
         )}
-        {hasPresets && (
-          <Flex
-            direction="column"
-            alignItems="flex-start"
-            gap={2}
-            role="group"
-            aria-labelledby={PRESETS_ID}
-          >
-            <Typography id={PRESETS_ID} variant="pi" fontWeight="bold">
-              {t('create.presets')}
-            </Typography>
-            {presetsPending && <Typography variant="pi">{t('create.presetsLoading')}</Typography>}
-            {presetsFailed && (
-              <Typography variant="pi" textColor="neutral600">
-                {t('create.presetsUnavailable')}
-              </Typography>
-            )}
-            {presets?.map((preset) => (
-              <Checkbox
-                key={preset.id}
-                checked={selected.includes(preset.id)}
-                disabled={locked || !preset.enabled}
-                onCheckedChange={(checked: boolean | 'indeterminate') =>
-                  setSelected((ids) =>
-                    checked === true ? [...ids, preset.id] : ids.filter((id) => id !== preset.id)
-                  )
-                }
-              >
-                {presetLabel(preset)}
-              </Checkbox>
-            ))}
-          </Flex>
-        )}
         {assetId === null && (
-          <details>
-            <summary>{t('create.advanced')}</summary>
-            <Flex direction="column" alignItems="stretch" gap={3} paddingTop={3}>
-              {outputs.map((output) => (
-                <Field.Root
-                  key={output.id}
-                  name={`crf.${output.id}`}
-                  hint={t('create.crfHint', { crf: String(output.crf) })}
-                  error={problems[`crf.${output.id}`]}
-                >
-                  <Field.Label>{t('create.crfLabel', { id: output.id })}</Field.Label>
-                  <TextInput
-                    value={crf[output.id] ?? ''}
-                    placeholder={String(output.crf)}
-                    disabled={creating}
-                    onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                      setCrf((values) => ({ ...values, [output.id]: event.target.value }))
-                    }
-                  />
-                  <Field.Hint />
-                  <Field.Error />
-                </Field.Root>
-              ))}
-              <Field.Root name="posterTime" error={problems.posterTime}>
-                <Field.Label>{t('create.posterTime')}</Field.Label>
-                <TextInput
-                  value={posterTime}
-                  disabled={creating}
-                  onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                    setPosterTime(event.target.value)
-                  }
-                />
-                <Field.Error />
-              </Field.Root>
-            </Flex>
-          </details>
+          <Accordion.Root>
+            <Accordion.Item value="advanced">
+              <Accordion.Header>
+                <Accordion.Trigger>{t('create.advanced')}</Accordion.Trigger>
+              </Accordion.Header>
+              <Accordion.Content>
+                <Flex direction="column" alignItems="stretch" gap={4} padding={4}>
+                  <Typography variant="pi" textColor="neutral600">
+                    {t('create.advancedHint')}
+                  </Typography>
+                  {defaultsPending ? (
+                    <Typography variant="pi">{t('create.settingsLoading')}</Typography>
+                  ) : (
+                    <EncodingSettingsFields
+                      kind={kind}
+                      form={form}
+                      defaults={defaults}
+                      errors={problems}
+                      disabled={creating}
+                      compact
+                      onChange={setForm}
+                    />
+                  )}
+                </Flex>
+              </Accordion.Content>
+            </Accordion.Item>
+          </Accordion.Root>
         )}
         {error && (
           <Typography textColor="danger600" role="alert">
@@ -366,7 +311,12 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
           </Typography>
         )}
         {assetId !== null && file && (
-          <UploadField assetId={assetId} file={file} onBusyChange={setUploading} onDone={onClose} />
+          <UploadField
+            assetId={assetId}
+            file={file}
+            onBusyChange={setUploading}
+            onDone={() => openAsset(assetId)}
+          />
         )}
       </Flex>
     </UploadModal>

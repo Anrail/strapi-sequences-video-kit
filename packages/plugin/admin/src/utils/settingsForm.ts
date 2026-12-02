@@ -33,13 +33,15 @@ export interface SettingsForm {
   processorMode: Settings['processorMode'];
   sequencePresets: PresetForm[];
   chunkKiB: string;
+  sequenceFps: string;
   fallback: { maxWidth: string; crf: string };
   snippets: Settings['snippets'];
   /** What the page does not edit, saved as it was loaded. */
   untouched: Pick<Settings, 'streamLadder' | 'streamSmallHeight' | 'streamMaxFps'>;
 }
 
-export type FormError = 'id' | 'idDuplicate' | 'width' | 'gop' | 'crf' | 'chunk' | 'noPreset';
+export type FormError =
+  'id' | 'idDuplicate' | 'width' | 'gop' | 'crf' | 'chunk' | 'fps' | 'noPreset';
 
 /** The errors of a form, by the field names the server uses. */
 export type FormErrors = Record<string, FormError>;
@@ -53,6 +55,7 @@ const MAX_PRESET_ID = 48;
 const WIDTH = { min: 320, max: 3840 };
 const MAX_CRF = 51;
 const CHUNK_BYTES = { min: 262144, max: 16777216 };
+const FPS = { min: 1, max: 60 };
 
 /** `NaN` for an empty field, which `Number` would read as 0. */
 const toNumber = (text: string): number => (text.trim() === '' ? Number.NaN : Number(text));
@@ -81,6 +84,7 @@ export const toForm = (settings: Settings): SettingsForm => {
     processorMode: settings.processorMode,
     sequencePresets: settings.sequencePresets.map(presetForm),
     chunkKiB: String(settings.chunkBytes / KIB),
+    sequenceFps: String(settings.sequenceFps),
     fallback: { maxWidth: String(fallback.maxWidth), crf: String(fallback.crf) },
     snippets: { ...snippets },
     untouched: { streamLadder, streamSmallHeight, streamMaxFps },
@@ -100,6 +104,7 @@ export const toSettings = (form: SettingsForm): Settings => ({
     h265: codecSettings(preset.h265),
   })),
   chunkBytes: toNumber(form.chunkKiB) * KIB,
+  sequenceFps: toNumber(form.sequenceFps),
   fallback: { maxWidth: toNumber(form.fallback.maxWidth), crf: toNumber(form.fallback.crf) },
   snippets: { ...form.snippets },
 });
@@ -152,6 +157,7 @@ export const validateForm = (form: SettingsForm): FormErrors => {
   );
   if (!usable) errors.sequencePresets = 'noPreset';
 
+  if (!isInt(settings.sequenceFps, FPS.min, FPS.max)) errors.sequenceFps = 'fps';
   if (!isInt(settings.chunkBytes, CHUNK_BYTES.min, CHUNK_BYTES.max)) errors.chunkBytes = 'chunk';
   checkWidth(settings.fallback.maxWidth, 'fallback.maxWidth');
   checkCrf(settings.fallback.crf, 'fallback.crf');

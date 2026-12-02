@@ -71,6 +71,16 @@ const makeContext = (body?: unknown) => ({
 });
 
 describe('settings impact', () => {
+  it('does not count an asset that has a master but no live variant', async () => {
+    const { service, tables } = setup();
+    const change = proposed((settings) => (presetOf(settings, '1280').h264.crf = 20));
+    const before = await service.impact(change);
+    tables.assets.push({ ...encoded(4, null), variants: [] });
+
+    await expect(service.impact(change)).resolves.toEqual(before);
+    expect(before.assets).toBe(2);
+  });
+
   it('finds nothing to do for the current settings', async () => {
     const { service } = setup();
 
@@ -122,11 +132,12 @@ describe('settings impact', () => {
     const { service } = setup();
     const change = proposed((settings) => (presetOf(settings, '1280').enabled = false));
 
+    // Only the asset that follows the defaults: asset 2 names 1280 itself and keeps it (D22).
     await expect(service.impact(change)).resolves.toEqual({
       assets: 0,
       toCreate: 0,
       toReencode: 0,
-      obsolete: 2,
+      obsolete: 1,
       estimatedSeconds: 0,
     });
   });

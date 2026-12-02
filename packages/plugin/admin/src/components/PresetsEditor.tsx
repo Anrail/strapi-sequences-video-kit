@@ -14,6 +14,7 @@ import { useIntl } from 'react-intl';
 import { getTranslation } from '../utils/getTranslation';
 import { addPreset } from '../utils/settingsForm';
 import type { FormErrors, PresetForm, SettingsForm } from '../utils/settingsForm';
+import { HintList } from './HintList';
 
 const COLUMNS = ['id', 'maxWidth', 'gop', 'enabled', 'h264', 'h265'] as const;
 const CODECS = ['h264', 'h265'] as const;
@@ -96,6 +97,9 @@ export const PresetsEditor = ({ form, errors, disabled, canEdit, onChange }: Pro
 
   return (
     <Flex direction="column" alignItems="stretch" gap={3}>
+      <Typography variant="pi" textColor="neutral600">
+        {t('hint.presets')}
+      </Typography>
       <Box overflow="auto">
         <Box tag="table" width="100%" style={{ borderCollapse: 'collapse' }}>
           <thead>
@@ -209,9 +213,16 @@ export const PresetsEditor = ({ form, errors, disabled, canEdit, onChange }: Pro
           {t(`settings.invalid.${errors.sequencePresets}`)}
         </Typography>
       )}
-      <Typography variant="pi" textColor="neutral600">
-        {t('presets.hint')}
-      </Typography>
+      <HintList
+        items={[
+          { name: t('presets.maxWidth'), text: t('hint.maxWidth') },
+          { name: t('presets.gop'), text: t('hint.gop') },
+          { name: t('presets.enabled'), text: t('hint.presetsRemove') },
+          { name: t('presets.h264'), text: t('hint.h264') },
+          { name: t('presets.h265'), text: t('hint.h265') },
+          { name: t('presets.crf'), text: t('hint.crf') },
+        ]}
+      />
       {canEdit && (
         <Flex>
           <Button

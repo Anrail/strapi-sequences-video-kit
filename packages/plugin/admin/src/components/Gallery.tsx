@@ -12,6 +12,7 @@ import { getTranslation } from '../utils/getTranslation';
 import { AssetCard } from './AssetCard';
 import { AssetTable } from './AssetTable';
 import { CreateDialog, ResumeDialog } from './CreateDialog';
+import { EncodeButton } from './EncodeButton';
 
 const POLL_MS = 3000;
 /** One request covers the gallery; it has no pages yet. */
@@ -57,12 +58,20 @@ export const Gallery = ({
   const [version, setVersion] = useState(0);
   const fallback = t('gallery.error');
 
+  const reload = () => setVersion((value) => value + 1);
+
   /** Also after an unfinished upload, which leaves its asset behind. */
   const closeDialog = () => {
     onAddEnd();
     setResuming(null);
-    setVersion((value) => value + 1);
+    reload();
   };
+
+  // Another list is coming; a reload of the same one keeps what is shown meanwhile.
+  useEffect(() => {
+    setRows(null);
+    setError(null);
+  }, [kind, filter]);
 
   useEffect(() => {
     let stopped = false;
@@ -88,8 +97,6 @@ export const Gallery = ({
       if (polling) timer = setTimeout(load, POLL_MS);
     };
 
-    setRows(null);
-    setError(null);
     void load();
     return () => {
       stopped = true;
@@ -134,7 +141,7 @@ export const Gallery = ({
           />
         ))}
       {rows && rows.length > 0 && view === 'list' && (
-        <AssetTable assets={rows} canManage={canManage} onResume={setResuming} />
+        <AssetTable assets={rows} canManage={canManage} onResume={setResuming} onChanged={reload} />
       )}
       {rows && rows.length > 0 && view === 'grid' && (
         <Box
@@ -161,6 +168,7 @@ export const Gallery = ({
                   {t('card.resume')}
                 </Button>
               )}
+              {canManage && <EncodeButton asset={asset} fullWidth onChanged={reload} />}
             </Box>
           ))}
         </Box>

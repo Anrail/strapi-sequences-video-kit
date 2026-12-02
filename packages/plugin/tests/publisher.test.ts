@@ -341,6 +341,22 @@ describe('publisher', () => {
     expect(fileIds()).toEqual(expect.arrayContaining([11, 12]));
   });
 
+  it('publishes a fresh variant without the stale mark of the one it replaces', async () => {
+    const { publish, variantOf, asset } = setup();
+    for (const item of asset().variants) item.staleReason = 'master';
+
+    await publish(bundleOf(await afOutput(), await posterOutput()));
+
+    expect(asset().variants.filter((item: Row) => !item.retiredAt && item.outputId === AF)).toEqual(
+      [expect.not.objectContaining({ staleReason: expect.anything() })]
+    );
+    const live = asset().variants.filter((item: Row) => item.outputId === 'poster');
+    expect(live).toHaveLength(1);
+    expect(live[0]).not.toHaveProperty('staleReason');
+    // A variant that was not encoded again keeps it.
+    expect(variantOf('1280-h264', 5).staleReason).toBe('master');
+  });
+
   it('replaces the poster and the fallback and removes the old files', async () => {
     const { publish, uploads, asset, media, fileIds, variantOf } = setup();
 

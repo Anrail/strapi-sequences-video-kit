@@ -175,3 +175,30 @@ describe('diffVariants', () => {
     );
   });
 });
+
+describe('diffVariants after a master replacement', () => {
+  it('reports a live variant marked stale for the master even when its signature matches', () => {
+    const variants = upToDate(asset).map((variant) =>
+      variant.outputId === '720-h264' ? { ...variant, staleReason: 'master' as const } : variant
+    );
+
+    const diff = diffVariants({ ...asset, variants }, DEFAULT_SETTINGS);
+
+    expect(diff.stale).toEqual([{ id: '720-h264', changed: ['master'] }]);
+    expect(diff.missing).toEqual([]);
+  });
+
+  it('ignores the mark of a retired variant and of a variant without one', () => {
+    const variants = [
+      ...upToDate(asset).map((variant) => ({ ...variant, staleReason: null })),
+      {
+        outputId: '720-h264',
+        signature: 'old',
+        retiredAt: '2026-01-01',
+        staleReason: 'master' as const,
+      },
+    ];
+
+    expect(diffVariants({ ...asset, variants }, DEFAULT_SETTINGS).stale).toEqual([]);
+  });
+});

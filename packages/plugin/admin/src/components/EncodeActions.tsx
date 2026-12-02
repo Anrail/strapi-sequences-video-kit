@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Dialog, Flex, Tooltip, Typography } from '@strapi/design-system';
+import { Play, Stop } from '@strapi/icons';
 import { useFetchClient, useNotification } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
 
-import { assetEncodeUrl, errorMessage } from '../api';
+import { assetEncodeUrl, errorMessage, jobCancelUrl } from '../api';
 import type { AssetDetail, EncodeMode } from '../api';
-import { isJobActive } from '../utils/format';
+import { assetControls } from '../utils/encodeControls';
 import { getTranslation } from '../utils/getTranslation';
 
 interface Props {
@@ -15,23 +16,22 @@ interface Props {
   onChanged: () => void;
 }
 
-/** The re-encode actions of one asset and the removal of its obsolete variants (spec 11). */
+/** Start and Stop, the full re-encode and the removal of the obsolete variants (spec 11). */
 export const EncodeActions = ({ asset, onChanged }: Props) => {
   const { formatMessage } = useIntl();
   const t = (id: string, values?: Record<string, string>) =>
     formatMessage({ id: getTranslation(id) }, values);
   const { post } = useFetchClient();
   const { toggleNotification } = useNotification();
-  /** The mode whose request is running. */
-  const [pending, setPending] = useState<EncodeMode | null>(null);
+  /** The action whose request is running. */
+  const [pending, setPending] = useState<EncodeMode | 'stop' | null>(null);
   const [confirming, setConfirming] = useState(false);
 
   const { diff, noMaster } = asset;
-  const busy = asset.jobs.some((job) => isJobActive(job.status));
+  const { canStart, stopJobId, reason: startReason } = assetControls(asset);
   /** Why no action is possible at all. */
-  const reason = noMaster ? t('asset.noMaster') : busy ? t('encode.busy') : null;
+  const reason = noMaster ? t('asset.noMaster') : stopJobId !== null ? t('encode.busy') : null;
   const disabled = reason !== null || pending !== null;
-  const outdated = diff.missing.length > 0 || diff.stale.length > 0;
 
   const run = async (mode: EncodeMode) => {
     setPending(mode);
@@ -48,10 +48,22 @@ export const EncodeActions = ({ asset, onChanged }: Props) => {
     onChanged();
   };
 
+  const stop = async (jobId: number) => {
+    setPending('stop');
+    try {
+      await post(jobCancelUrl(jobId), {});
+      toggleNotification({ type: 'success', message: t('encode.stopped') });
+    } catch (err) {
+      toggleNotification({ type: 'danger', message: errorMessage(err, t('encode.error')) });
+    }
+    setPending(null);
+    onChanged();
+  };
+
   /** A disabled button gets no events, so the tooltip needs an element around it. */
-  const explained = (button: ReactElement) =>
-    reason ? (
-      <Tooltip label={reason}>
+  const explained = (button: ReactElement, why: string | null = reason) =>
+    why ? (
+      <Tooltip label={why}>
         <span tabIndex={0}>{button}</span>
       </Tooltip>
     ) : (
@@ -60,14 +72,28 @@ export const EncodeActions = ({ asset, onChanged }: Props) => {
 
   return (
     <Flex gap={2} wrap="wrap">
-      {explained(
+      {stopJobId !== null ? (
         <Button
-          loading={pending === 'update'}
-          disabled={disabled || !outdated}
-          onClick={() => void run('update')}
+          variant="danger-light"
+          startIcon={<Stop />}
+          loading={pending === 'stop'}
+          disabled={pending !== null}
+          onClick={() => void stop(stopJobId)}
         >
-          {t('encode.update')}
+          {t('encode.stop')}
         </Button>
+      ) : (
+        explained(
+          <Button
+            startIcon={<Play />}
+            loading={pending === 'update'}
+            disabled={!canStart || pending !== null}
+            onClick={() => void run('update')}
+          >
+            {t('encode.start')}
+          </Button>,
+          startReason === 'upToDate' ? t('encode.upToDate') : reason
+        )
       )}
       {explained(
         <Button

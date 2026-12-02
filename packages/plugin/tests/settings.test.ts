@@ -50,6 +50,7 @@ const EXPECTED_DEFAULTS = {
     { height: 1080, crf: 23, maxrateKbps: 5000 },
   ],
   streamSmallHeight: 480,
+  sequenceFps: 30,
   streamMaxFps: 30,
   snippets: {
     sequence: '<CommonVideoScroller slug="{{slug}}" section=".your-section" />',
@@ -155,6 +156,10 @@ describe('parseSettings', () => {
     ['streamLadder[0].maxrateKbps', { streamLadder: [{ height: 480, crf: 24 }] }],
     ['streamSmallHeight', { streamSmallHeight: 0 }],
     ['streamMaxFps', { streamMaxFps: 121 }],
+    ['sequenceFps', { sequenceFps: 0 }],
+    ['sequenceFps', { sequenceFps: 61 }],
+    ['sequenceFps', { sequenceFps: 29.5 }],
+    ['sequenceFps', { sequenceFps: '30' }],
     ['processorMode', { processorMode: 'cloud' }],
     ['snippets.sequence', { snippets: { sequence: 1, stream: '' } }],
     ['snippets.stream', { snippets: { sequence: '' } }],
@@ -162,6 +167,13 @@ describe('parseSettings', () => {
   ])('names %s when it rejects it', (field, input) => {
     expect(parseSettings(input).ok).toBe(false);
     expect(errorsOf(input)).toEqual([expect.stringContaining(`${field} `)]);
+  });
+
+  it('defaults sequenceFps to 30 and accepts 1 and 60', () => {
+    expect(DEFAULT_SETTINGS.sequenceFps).toBe(30);
+    expect(errorsOf({ sequenceFps: 1 })).toEqual([]);
+    expect(errorsOf({ sequenceFps: 60 })).toEqual([]);
+    expect(errorsOf({ sequenceFps: 0 })).toEqual(['sequenceFps must be an integer from 1 to 60']);
   });
 
   it.each([[null], [undefined], ['server'], [[]]])('rejects %j as a whole', (input) => {

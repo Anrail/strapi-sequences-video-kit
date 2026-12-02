@@ -14,8 +14,8 @@ import { formatBytes, formatDimensions, variantLabel } from '../utils/format';
 /** The canvas of a variant whose size the processor did not report, until its manifest is read. */
 const FALLBACK_SIZE = { width: 1280, height: 720 };
 /**
- * The most of the window's height the frame takes outside full screen: three quarters, and less
- * when the page header, the buttons above it and the slider below would not fit with it.
+ * The most of the window's height the fitted frame takes outside full screen: three quarters, and
+ * less when the page header, the buttons above it and the slider below would not fit with it.
  */
 const MAX_HEIGHT = 'max(28rem, min(75vh, 100vh - 42rem))';
 const COVER: CSSProperties = {
@@ -36,7 +36,8 @@ interface Props {
 /**
  * Scrubs through a live sequence variant with the ActiveFrame engine (spec 12.2). The canvas has
  * the pixels of the variant, so nothing is scaled before the browser shows it: "Fit" scales it to
- * the width at hand, "1:1" shows one pixel of the variant on one pixel of the screen.
+ * the width at hand, "1:1" shows one pixel of the variant on one pixel of the screen: the whole
+ * height of the frame, scrolling sideways only when the frame is wider than the page.
  */
 export const ScrubPreview = ({ options, posterUrl }: Props) => {
   const { formatMessage } = useIntl();
@@ -257,12 +258,12 @@ export const ScrubPreview = ({ options, posterUrl }: Props) => {
     position: 'relative',
     ...(fullscreen
       ? { flex: '1 1 0', minHeight: 0 }
-      : {
-          maxHeight: MAX_HEIGHT,
-          ...(!actual && { aspectRatio: `${size.width} / ${size.height}` }),
-        }),
+      : // 1:1 is as tall as the frame, so the page scrolls and the preview never does.
+        !actual && { maxHeight: MAX_HEIGHT, aspectRatio: `${size.width} / ${size.height}` }),
     ...(actual && {
-      overflow: 'auto',
+      // Full screen may be smaller than the frame in both directions.
+      overflowX: 'auto',
+      overflowY: fullscreen ? 'auto' : 'hidden',
       cursor: 'grab',
       touchAction: 'none',
       scrollbarColor: `${theme.colors.neutral400} ${theme.colors.neutral150}`,

@@ -394,6 +394,7 @@ describe('list', () => {
         status: 'ready',
         error: null,
         posterUrl: '/uploads/poster.jpg',
+        hasMaster: true,
         width: 1920,
         height: 1080,
         fps: 30,
@@ -441,9 +442,9 @@ describe('list', () => {
     expect(ready).toMatchObject({ id: 1, outdated: false, bytes: 2, job: null });
   });
 
-  it('reports outdated only for an asset with a master', async () => {
+  it('reports outdated only for an asset with a master and a live variant', async () => {
     const { service, tables } = setup();
-    const row = (id: number, sourceFileId: number | null) => ({
+    const row = (id: number, sourceFileId: number | null, variants: Row[] = []) => ({
       id,
       kind: 'sequence',
       title: `t${id}`,
@@ -452,13 +453,19 @@ describe('list', () => {
       sourceFileId,
       probe: sourceFileId ? PROBE : null,
       common: sourceFileId ? { fps: 30 } : {},
-      variants: [],
+      variants,
     });
-    tables.assets.push(row(1, null), row(2, 10));
+    tables.assets.push(
+      row(1, null),
+      row(2, 10, [{ outputId: 'poster', signature: 'x' }]),
+      // Ready to encode, not outdated (D22).
+      row(3, 10)
+    );
 
     const { results } = await service.list({});
 
     expect(results.map(({ id, outdated }) => [id, outdated])).toEqual([
+      [3, false],
       [2, true],
       [1, false],
     ]);

@@ -19,7 +19,7 @@ import { requestPurge } from '../core/purge-request';
 import type { Settings } from '../core/settings';
 import { diffVariants } from '../core/signature';
 import { isValidSlug, slugify, uniqueSlug } from '../core/slug';
-import { desiredOutputs, type Asset, type Variant } from '../core/spec';
+import { desiredOutputs, isFpsLocked, sequenceFpsOf, type Asset, type Variant } from '../core/spec';
 import { createStore } from '../core/upload-store';
 import { absoluteUrl } from '../core/urls';
 import { badRequest, conflict, notFound } from '../errors';
@@ -27,8 +27,6 @@ import { badRequest, conflict, notFound } from '../errors';
 const FILE_UID = 'plugin::upload.file';
 const FOLDER_UID = 'plugin::upload.folder';
 
-/** A sequence is re-timed to this when its master is faster; streams use `streamMaxFps`. */
-const SEQUENCE_MAX_FPS = 30;
 const PROBE_TIMEOUT_MS = 120000;
 /** How long `remove` waits for a master that is being finalised. */
 const MASTER_WAIT_MS = 10 * 60 * 1000;
@@ -68,6 +66,7 @@ export interface ListInput {
 interface VariantRow extends Variant {
   folderId?: number | null;
   entryFileId?: number | null;
+  fileIds?: number[];
   bytes?: number;
 }
 
@@ -115,9 +114,6 @@ interface SessionRow {
 interface Master {
   file: FileRow;
   probe: Probe;
-  /** Exact bytes only: `files.size` is in kB rounded to 0.01 and a worker checks the download. */
-  sourceBytes?: number;
-  sourceName: string;
 }
 
 const isPositiveInteger = (value: unknown): value is number =>
@@ -138,7 +134,9 @@ const checkTitle = (title: unknown): string => {
   return title;
 };
 
-const checkPresetIds = (presetIds: unknown, settings: Settings): string[] => {
+const checkPresetIds = (presetIds: unknown, settings: Settings): string[] | null => {
+  // Back to the default presets.
+  if (presetIds === null) return null;
   if (!Array.isArray(presetIds) || !presetIds.every((id) => typeof id === 'string')) {
     throw badRequest('presetIds must be an array of strings');
   }
@@ -153,11 +151,44 @@ const checkPresetIds = (presetIds: unknown, settings: Settings): string[] => {
 const isCrf = (value: unknown) =>
   Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 51;
 
-/** What of the overrides reaches a job spec must pass its validator. */
-const checkOverrides = (overrides: unknown): Asset['overrides'] | undefined => {
+const isInt = (value: unknown, min: number, max = Number.MAX_SAFE_INTEGER) =>
+  Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
+
+/** The object under `overrides.<name>`, which is keyed by ids of known presets. */
+const checkPresetMap = (value: unknown, name: string, settings: Settings) => {
+  if (!isObject(value)) throw badRequest(`overrides.${name} must be an object`);
+  const known = settings.sequencePresets.map((preset) => preset.id);
+  const unknown = Object.keys(value).filter((id) => !known.includes(id));
+  if (unknown.length) {
+    throw badRequest(`overrides.${name} names unknown presets: ${unknown.join(', ')}`);
+  }
+  return value;
+};
+
+/** A sequence must keep at least one sequence output (D22). */
+const checkHasOutput = (
+  overrides: Asset['overrides'],
+  { settings, kind, presetIds }: { settings: Settings; kind: Kind; presetIds?: string[] | null }
+): void => {
+  if (kind !== 'sequence') return;
+  // Without the probe: whether a preset fits the master is not for the settings to judge.
+  const asset: Asset = { kind, presetIds, overrides };
+  if (!desiredOutputs(asset, settings).some((output) => output.type === 'af')) {
+    throw badRequest('the asset would have no sequence output');
+  }
+};
+
+/**
+ * What of the overrides reaches a job spec must pass its validator (ranges as in the settings),
+ * and a sequence must keep at least one sequence output (D22).
+ */
+const checkOverrides = (
+  overrides: unknown,
+  { settings, kind, presetIds }: { settings: Settings; kind: Kind; presetIds?: string[] | null }
+): Asset['overrides'] | undefined => {
   if (overrides === undefined) return undefined;
   if (!isObject(overrides)) throw badRequest('overrides must be an object');
-  const { crf, posterTime, audio, mode } = overrides;
+  const { crf, posterTime, audio, mode, fps, codecs, gop, chunkBytes, fallback } = overrides;
   if (crf !== undefined) {
     if (!isObject(crf)) throw badRequest('overrides.crf must be an object');
     for (const [outputId, value] of Object.entries(crf)) {
@@ -176,6 +207,39 @@ const checkOverrides = (overrides: unknown): Asset['overrides'] | undefined => {
   if (mode !== undefined && typeof mode !== 'string') {
     throw badRequest('overrides.mode must be a string');
   }
+  if (fps !== undefined && !isInt(fps, 1, 60)) {
+    throw badRequest('overrides.fps must be an integer from 1 to 60');
+  }
+  if (codecs !== undefined) {
+    for (const [id, choice] of Object.entries(checkPresetMap(codecs, 'codecs', settings))) {
+      if (!isObject(choice)) throw badRequest(`overrides.codecs.${id} must be an object`);
+      for (const codec of ['h264', 'h265']) {
+        if (choice[codec] !== undefined && typeof choice[codec] !== 'boolean') {
+          throw badRequest(`overrides.codecs.${id}.${codec} must be a boolean`);
+        }
+      }
+    }
+  }
+  if (gop !== undefined) {
+    for (const [id, value] of Object.entries(checkPresetMap(gop, 'gop', settings))) {
+      if (!isInt(value, 1))
+        throw badRequest(`overrides.gop.${id} must be an integer of at least 1`);
+    }
+  }
+  if (chunkBytes !== undefined && !isInt(chunkBytes, 262144, 16777216)) {
+    throw badRequest('overrides.chunkBytes must be an integer from 262144 to 16777216');
+  }
+  if (fallback !== undefined) {
+    if (!isObject(fallback)) throw badRequest('overrides.fallback must be an object');
+    if (fallback.enabled !== undefined && typeof fallback.enabled !== 'boolean') {
+      throw badRequest('overrides.fallback.enabled must be a boolean');
+    }
+    const { maxWidth } = fallback;
+    if (maxWidth !== undefined && (!isInt(maxWidth, 320, 3840) || (maxWidth as number) % 2 !== 0)) {
+      throw badRequest('overrides.fallback.maxWidth must be an even integer from 320 to 3840');
+    }
+  }
+  checkHasOutput(overrides as Asset['overrides'], { settings, kind, presetIds });
   return overrides;
 };
 
@@ -222,8 +286,12 @@ const diffOf = (asset: AssetRow, settings: Settings) => {
   const { missing, stale, obsolete } = diffVariants(asset, settings);
   return {
     diff: { missing: missing.map((output) => output.id), stale, obsolete },
-    // Without a master there is nothing to encode again.
-    outdated: Boolean(asset.sourceFileId) && (missing.length > 0 || stale.length > 0),
+    // Without a master there is nothing to encode, and an asset that has no live variant yet is
+    // ready to encode, not outdated (D22).
+    outdated:
+      Boolean(asset.sourceFileId) &&
+      liveVariants(asset).length > 0 &&
+      (missing.length > 0 || stale.length > 0),
   };
 };
 
@@ -252,23 +320,12 @@ const createLock = () => {
   };
 };
 
-/** `rename`, or copy and delete when the two paths are on different devices. */
-const moveFile = async (from: string, to: string) => {
-  try {
-    await promises.rename(from, to);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
-    await promises.copyFile(from, to);
-    await promises.unlink(from);
-  }
-};
-
 interface Dependencies {
   strapi: Core.Strapi;
   execFile?: ExecFile;
 }
 
-/** Assets and what turns their master into the first job (spec 9, 10.3 and 12). */
+/** Assets and the records of their master (spec 9, 10.3 and 12; D22). */
 const assets = ({ strapi, execFile }: Dependencies) => {
   /** Assets whose files the plugin is deleting itself. */
   const deleting = new Set<number>();
@@ -351,45 +408,31 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       : absoluteUrl(file.url, serverUrl());
     const report = await probeFile(path);
     if ('error' in report) throw badRequest(report.error);
-    return {
-      file,
-      probe: report.probe,
-      sourceBytes: report.bytes || undefined,
-      sourceName: file.name,
-    };
+    return { file, probe: report.probe };
   };
 
-  /** Records the master on the asset and queues the first job (spec 10.3). */
-  const queueMaster = async (
-    assetId: number,
-    kind: Kind,
-    { file, probe, sourceBytes, sourceName }: Master
-  ) => {
+  /**
+   * Records the master on the asset (D22): no job is queued. An asset without a live variant is a
+   * draft, ready to encode; one that has some keeps its status. The frame rate stays that of the
+   * live variants when it is locked, and follows the master and the settings otherwise.
+   */
+  const recordMaster = async (assetId: number, { file, probe }: Master): Promise<AssetRow> => {
     const current = await settings();
-    const maxFps = kind === 'stream' ? current.streamMaxFps : SEQUENCE_MAX_FPS;
+    const existing = await findAsset(assetId);
+    const fps = isFpsLocked(existing)
+      ? existing.common?.fps
+      : sequenceFpsOf({ ...existing, probe }, current);
     const asset = await rows().update({
       where: { id: assetId },
       data: {
         sourceFileId: file.id,
         probe,
-        common: { fps: Math.min(probe.fps, maxFps) },
-        status: 'queued',
-        error: null,
+        common: { ...existing.common, fps },
+        ...(liveVariants(existing).length === 0 && { status: 'draft', error: null }),
       },
     });
     if (!asset) throw notFound(`asset ${assetId} not found`);
-    return runner().enqueue({
-      assetId,
-      outputs: desiredOutputs(asset as AssetRow, current),
-      priority: 0,
-      // The processor downloads over http, so a relative URL needs the address of this server.
-      sourceUrl: absoluteUrl(
-        file.url,
-        serverUrl() || ((strapi.config.get('server.absoluteUrl') as string | undefined) ?? '')
-      ),
-      sourceBytes,
-      sourceName,
-    });
+    return asset as AssetRow;
   };
 
   /** Fails the session; the asset too, unless a replacement leaves it as it was. */
@@ -402,7 +445,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     }
   };
 
-  /** Probes the assembled file, stores it and hands it to the first job. */
+  /** Probes the assembled file and stores it as the master of the asset; no job is queued. */
   const storeMaster = async (session: SessionRow) => {
     const { workDir } = getConfig(strapi);
     if (!workDir) throw conflict('workDir is not configured (set SVK_WORK_DIR)');
@@ -424,15 +467,12 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     const ownsReplaced =
       replaced !== null &&
       (await files().count({ where: { id: replaced.id, folder: asset.folderId } })) > 0;
-    if (replaced) {
-      // The capped rate is fixed for the life of the asset (spec 11, "No master").
-      const current = await settings();
-      const maxFps = asset.kind === 'stream' ? current.streamMaxFps : SEQUENCE_MAX_FPS;
-      const fps = Math.min(report.probe.fps, maxFps);
-      const old = asset.common?.fps;
-      if (old !== undefined && old !== fps) {
+    // A locked rate is fixed for the life of the asset: a slower master cannot be re-timed up.
+    if (isFpsLocked(asset)) {
+      const locked = asset.common?.fps;
+      if (locked !== undefined && report.probe.fps < locked) {
         const error =
-          `The new master has a different frame rate (${old} → ${fps}); ` +
+          `The new master has a lower frame rate (${report.probe.fps} < ${locked}); ` +
           'create a new asset instead';
         logError(`upload ${session.id} failed: ${error}`);
         await sessions().update({ where: { id: session.id }, data: { status: 'failed', error } });
@@ -461,22 +501,25 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       return;
     }
 
-    const job = await queueMaster(asset.id, asset.kind, {
-      file,
-      probe: report.probe,
-      sourceBytes: bytes,
-      sourceName: session.filename,
-    });
+    const recorded = await recordMaster(asset.id, { file, probe: report.probe });
+    // A new master makes every live variant stale (D22): nothing is encoded until a start.
+    if (liveVariants(recorded).length) {
+      await rows().update({
+        where: { id: asset.id },
+        data: {
+          variants: (recorded.variants ?? []).map((variant) =>
+            variant.retiredAt ? variant : { ...variant, staleReason: 'master' }
+          ),
+        },
+      });
+    }
     // After the new master is in place: a failure here leaves the old file, never no master.
     if (replaced && ownsReplaced) {
       await upload('upload')
         .remove(replaced)
         .catch((error: Error) => logError(`the old master could not be removed: ${error.message}`));
     }
-    // Server mode encodes this copy instead of downloading the master again.
-    const jobDir = join(workDir, 'jobs', String(job.id));
-    await promises.mkdir(jobDir, { recursive: true });
-    await moveFile(dataPath, join(jobDir, 'source'));
+    // Every job downloads the master from the Media Library: the assembled copy is not needed.
     await store.remove(key);
     await sessions().update({ where: { id: session.id }, data: { status: 'done' } });
   };
@@ -538,16 +581,32 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       .filter(isObsolete)
       .map((variant) => variant.folderId)
       .filter((id): id is number => isPositiveInteger(id) && id !== asset.folderId);
-
+    // A poster or a fallback is a file of the asset folder: it goes by itself.
+    const plain = PLAIN_OUTPUTS.filter((outputId) => obsolete.includes(outputId));
+    const plainFileIds = new Set<unknown>(
+      (asset.variants ?? [])
+        .filter((variant) => isObsolete(variant) && PLAIN_OUTPUTS.includes(variant.outputId))
+        .flatMap((variant) => [variant.entryFileId, ...(variant.fileIds ?? [])])
+    );
+    if (plain.includes('poster')) plainFileIds.add(asset.posterFileId);
+    if (plain.includes('fallback')) plainFileIds.add(asset.fallbackFileId);
     // The files of a live variant go away here, which must not mark the asset broken.
     pruning.add(asset.id);
     try {
       if (folderIds.length) await upload('folder').deleteByIds(folderIds);
+      for (const id of [...plainFileIds].filter(isPositiveInteger)) {
+        const file: FileRow | null = await files().findOne({ where: { id } });
+        if (file) await upload('upload').remove(file);
+      }
       // Read again: the deletes take long.
       const current = await findAsset(asset.id);
       await rows().update({
         where: { id: asset.id },
-        data: { variants: (current.variants ?? []).filter((variant) => !isObsolete(variant)) },
+        data: {
+          variants: (current.variants ?? []).filter((variant) => !isObsolete(variant)),
+          ...(plain.includes('poster') && { posterFileId: null }),
+          ...(plain.includes('fallback') && { fallbackFileId: null }),
+        },
       });
     } finally {
       pruning.delete(asset.id);
@@ -564,7 +623,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     async encode(id: number, input: { mode?: unknown }) {
       const mode = checkMode(input.mode);
       return withEncodeLock(async () => {
-        const asset = await findAsset(id);
+        let asset = await findAsset(id);
         const file = await masterFile(asset);
         if (!file) throw conflict(`asset ${asset.id} has no master file (noMaster)`);
         if (deleting.has(asset.id)) throw conflict(`asset ${asset.id} is being deleted`);
@@ -575,17 +634,31 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         if (mode === 'prune') {
           return { removed: await prune(asset, diffVariants(asset, current).obsolete) };
         }
+        // Until a variant is live the rate follows the master, the overrides and the defaults.
+        const fps = isFpsLocked(asset) ? undefined : sequenceFpsOf(asset, current);
+        if (fps !== undefined && fps !== asset.common?.fps) {
+          asset = (await rows().update({
+            where: { id: asset.id },
+            data: { common: { ...asset.common, fps } },
+          })) as AssetRow;
+        }
         const outputs =
           mode === 'all' ? desiredOutputs(asset, current) : pendingOutputs(asset, current);
         if (!outputs.length) throw badRequest('there is nothing to update');
         const job = await queueEncode(asset, file, outputs, EDITOR_PRIORITY);
+        // A first job (or one after a failure) is what the asset waits for; a ready one stays so.
+        await rows().updateMany({
+          where: { id: asset.id, status: { $in: ['draft', 'failed'] } },
+          data: { status: 'queued' },
+        });
         return { jobId: job.id as number };
       });
     },
 
     /**
      * Queues an update of every outdated asset and, with `prune`, removes the obsolete variants.
-     * An asset that has work but no master or an unfinished job is skipped.
+     * An asset that has work but an unfinished job or no file for its master is skipped; one
+     * without a live variant is left to its own start.
      */
     async bulkEncode(input: { prune?: unknown }) {
       const withPrune = input.prune === undefined ? false : input.prune;
@@ -596,8 +669,9 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         const queued: number[] = [];
         const skipped: number[] = [];
         for (const asset of all) {
-          // Never had a master: there is nothing to encode from.
-          if (!asset.sourceFileId) continue;
+          // Never had a master: there is nothing to encode from. Nothing live yet: it waits for
+          // its own start (D22).
+          if (!asset.sourceFileId || liveVariants(asset).length === 0) continue;
           const outputs = pendingOutputs(asset, current);
           const obsolete = withPrune ? diffVariants(asset, current).obsolete : [];
           if (!outputs.length && !obsolete.length) continue;
@@ -620,11 +694,10 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     async create(input: CreateInput, user?: { id: number }) {
       const kind = checkKind(input.kind);
       const title = checkTitle(input.title);
+      const current = await settings();
       const presetIds =
-        input.presetIds === undefined
-          ? undefined
-          : checkPresetIds(input.presetIds, await settings());
-      const overrides = checkOverrides(input.overrides);
+        input.presetIds === undefined ? undefined : checkPresetIds(input.presetIds, current);
+      const overrides = checkOverrides(input.overrides, { settings: current, kind, presetIds });
       if (input.slug !== undefined) {
         if (!isValidSlug(input.slug)) {
           throw badRequest(
@@ -661,8 +734,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       });
       if (!master) return asset;
 
-      await queueMaster(asset.id, kind, master);
-      return findAsset(asset.id);
+      return recordMaster(asset.id, master);
     },
 
     /** Runs in the background after the last part; it never throws. */
@@ -748,6 +820,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
           status: asset.status,
           error: asset.error ?? null,
           posterUrl: urlOf(asset.posterFileId),
+          hasMaster: Boolean(asset.sourceFileId),
           width: asset.probe?.width ?? null,
           height: asset.probe?.height ?? null,
           fps: fps ?? null,
@@ -810,10 +883,24 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         ),
       };
 
+      // What a start would write: the stored rate once it is locked.
+      const locked = isFpsLocked(asset);
+      const fps = locked ? (asset.common?.fps ?? null) : (sequenceFpsOf(asset, current) ?? null);
+
       return {
         ...asset,
         variants: withUrls,
         ...diffOf(asset, current),
+        fpsLocked: locked,
+        fps,
+        frames: asset.probe && fps ? Math.round(asset.probe.duration * fps) : null,
+        // What the form of the overrides shows as placeholders.
+        defaults: {
+          fps: current.sequenceFps,
+          chunkBytes: current.chunkBytes,
+          fallback: current.fallback,
+          presets: current.sequencePresets,
+        },
         // Without the row of its file the asset cannot be encoded again.
         noMaster: sourceUrl === null,
         posterUrl: urlOf(asset.posterFileId),
@@ -841,13 +928,37 @@ const assets = ({ strapi, execFile }: Dependencies) => {
           throw badRequest(`${key} cannot be changed`);
         }
       }
-      const data = {
+      const current = await settings();
+      const presetIds =
+        input.presetIds === undefined ? undefined : checkPresetIds(input.presetIds, current);
+      // Either one decides the outputs, and the other stays as it is stored.
+      const merged = { presetIds: presetIds === undefined ? asset.presetIds : presetIds };
+      const options = { settings: current, kind: asset.kind, ...merged };
+      const overrides =
+        input.overrides === undefined ? asset.overrides : checkOverrides(input.overrides, options);
+      if (input.overrides === undefined && presetIds !== undefined) {
+        checkHasOutput(overrides, options);
+      }
+      const data: Record<string, unknown> = {
         ...(input.title !== undefined && { title: checkTitle(input.title) }),
-        ...(input.presetIds !== undefined && {
-          presetIds: checkPresetIds(input.presetIds, await settings()),
-        }),
-        ...(input.overrides !== undefined && { overrides: checkOverrides(input.overrides) }),
+        ...(presetIds !== undefined && { presetIds }),
+        ...(input.overrides !== undefined && { overrides }),
       };
+      if (input.overrides !== undefined && overrides?.fps !== asset.overrides?.fps) {
+        if (isFpsLocked(asset)) {
+          throw conflict(
+            `the frame rate is locked: asset ${asset.id} has published variants; ` +
+              'create a new asset to change it'
+          );
+        }
+        if (await isBusy(asset.id)) {
+          throw conflict(
+            `the frame rate cannot change while a job is queued or running (asset ${asset.id})`
+          );
+        }
+        const fps = sequenceFpsOf({ ...asset, overrides }, current);
+        if (fps !== undefined) data.common = { ...asset.common, fps };
+      }
       const updated = (await rows().update({ where: { id: asset.id }, data })) as AssetRow;
       // The title is part of what the content API returns.
       if (data.title !== undefined && data.title !== asset.title) {

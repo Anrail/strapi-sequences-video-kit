@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type { JobStatus } from '../admin/src/api';
+import { assetControls, assetStatus, galleryControls } from '../admin/src/utils/encodeControls';
 import { ACTION_MANAGE, ACTION_SETTINGS } from '../server/src/constants';
 import adminController from '../server/src/controllers/admin';
 import { DEFAULT_SETTINGS } from '../server/src/core/settings';
@@ -524,5 +526,83 @@ describe('encode routes', () => {
     await controller.bulkEncode(ctx);
 
     expect(ctx).toMatchObject({ status: 200, body: { data: { queued: [1], skipped: [] } } });
+  });
+});
+
+describe('encode controls of the admin', () => {
+  const row = { hasMaster: true, status: 'draft' as const, outdated: false, job: null };
+  const job = { id: 7, status: 'queued', progress: null };
+
+  it('offers Start for a draft with a master and for an outdated asset', () => {
+    expect(galleryControls(row)).toEqual({ start: true, stopJobId: null });
+    expect(galleryControls({ ...row, status: 'ready', outdated: true })).toEqual({
+      start: true,
+      stopJobId: null,
+    });
+  });
+
+  it('offers nothing for a draft without a master or an asset that is up to date', () => {
+    expect(galleryControls({ ...row, hasMaster: false })).toEqual({
+      start: false,
+      stopJobId: null,
+    });
+    expect(galleryControls({ ...row, status: 'ready' })).toEqual({ start: false, stopJobId: null });
+    // A first job that failed leaves no live variant: the asset can be started again.
+    expect(galleryControls({ ...row, status: 'failed' })).toEqual({ start: true, stopJobId: null });
+  });
+
+  it('offers Stop instead of Start while a job is active', () => {
+    expect(galleryControls({ ...row, job })).toEqual({ start: false, stopJobId: 7 });
+    expect(galleryControls({ ...row, status: 'ready', outdated: true, job })).toEqual({
+      start: false,
+      stopJobId: 7,
+    });
+  });
+
+  const detail = {
+    noMaster: false,
+    diff: { missing: ['720-h264'], stale: [], obsolete: [] },
+    jobs: [{ id: 3, status: 'done' as const }],
+  };
+
+  it('enables Start on the asset page when something is missing or stale', () => {
+    expect(assetControls(detail)).toEqual({ canStart: true, stopJobId: null, reason: null });
+    expect(
+      assetControls({
+        ...detail,
+        diff: { missing: [], stale: [{ id: '720-h264', changed: ['crf'] }], obsolete: [] },
+      }).canStart
+    ).toBe(true);
+  });
+
+  it('explains why Start is disabled', () => {
+    const upToDate = { missing: [], stale: [], obsolete: ['2560-h264'] };
+
+    expect(assetControls({ ...detail, diff: upToDate })).toEqual({
+      canStart: false,
+      stopJobId: null,
+      reason: 'upToDate',
+    });
+    expect(assetControls({ ...detail, noMaster: true })).toEqual({
+      canStart: false,
+      stopJobId: null,
+      reason: 'noMaster',
+    });
+  });
+
+  it.each(ACTIVE)('offers Stop for the %s job of the asset page', (status) => {
+    const jobs = [...detail.jobs, { id: 9, status: status as JobStatus }];
+
+    expect(assetControls({ ...detail, jobs })).toEqual({
+      canStart: false,
+      stopJobId: 9,
+      reason: 'busy',
+    });
+  });
+
+  it('names a draft with a master "ready to encode"', () => {
+    expect(assetStatus('draft', true)).toEqual({ label: 'readyToEncode', tone: 'primary' });
+    expect(assetStatus('draft', false)).toEqual({ label: 'draft', tone: 'neutral' });
+    expect(assetStatus('ready', true)).toEqual({ label: 'ready', tone: 'success' });
   });
 });

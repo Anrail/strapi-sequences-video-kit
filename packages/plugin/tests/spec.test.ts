@@ -2,7 +2,13 @@ import { validateJobSpec } from 'sequences-video-kit-processor/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_SETTINGS, type Settings } from '../server/src/core/settings';
-import { buildJobSpec, desiredOutputs, type Asset } from '../server/src/core/spec';
+import {
+  buildJobSpec,
+  desiredOutputs,
+  isFpsLocked,
+  sequenceFpsOf,
+  type Asset,
+} from '../server/src/core/spec';
 
 /** The defaults with the 2560 preset enabled. */
 const makeSettings = (): Settings => {
@@ -101,10 +107,10 @@ describe('desiredOutputs of a sequence', () => {
     }
   );
 
-  it('leaves a selected preset out while it is disabled', () => {
+  it('keeps a selected preset that is disabled in the defaults (D22)', () => {
     const asset = sequence({ probe: probe(3840) });
 
-    expect(ids(asset, structuredClone(DEFAULT_SETTINGS))).not.toContain('2560-h264');
+    expect(ids(asset, structuredClone(DEFAULT_SETTINGS))).toContain('2560-h264');
   });
 
   it('keeps the narrowest too-wide output of a codec that has none that fits', () => {
@@ -198,5 +204,125 @@ describe('buildJobSpec', () => {
     expect(spec.source).toStrictEqual({});
     expect(spec.common).toStrictEqual({});
     expect(spec.limits).toStrictEqual({ threads: 2, nice: 0 });
+  });
+});
+
+describe('sequenceFpsOf', () => {
+  const fpsProbe = (fps: number) => ({ ...probe(1920), fps });
+
+  it('is the lower of the master rate and the override', () => {
+    expect(
+      sequenceFpsOf(sequence({ probe: fpsProbe(60), overrides: { fps: 24 } }), makeSettings())
+    ).toBe(24);
+  });
+
+  it('falls back to the sequenceFps default', () => {
+    const settings = makeSettings();
+    expect(sequenceFpsOf(sequence({ probe: fpsProbe(25) }), settings)).toBe(25);
+    expect(sequenceFpsOf(sequence({ probe: fpsProbe(60) }), settings)).toBe(30);
+    settings.sequenceFps = 45;
+    expect(sequenceFpsOf(sequence({ probe: fpsProbe(60) }), settings)).toBe(45);
+  });
+
+  it('keeps a fractional rate below the cap', () => {
+    expect(sequenceFpsOf(sequence({ probe: fpsProbe(29.97) }), makeSettings())).toBe(29.97);
+  });
+
+  it('applies streamMaxFps to a stream and ignores the override', () => {
+    const settings = makeSettings();
+    settings.streamMaxFps = 20;
+    const stream: Asset = { kind: 'stream', probe: fpsProbe(60), overrides: { fps: 50 } };
+    expect(sequenceFpsOf(stream, settings)).toBe(20);
+  });
+
+  it('is undefined without a probe', () => {
+    expect(sequenceFpsOf(sequence({ probe: null }), makeSettings())).toBeUndefined();
+  });
+});
+
+describe('isFpsLocked', () => {
+  const variant = (outputId: string, retiredAt?: string) => ({
+    outputId,
+    signature: 's',
+    retiredAt,
+  });
+
+  it.each([
+    ['no variants', [], false],
+    ['a poster and a fallback only', [variant('poster'), variant('fallback')], false],
+    ['a live sequence variant', [variant('720-h264')], true],
+    ['a live stream variant', [variant('hls')], true],
+    ['only retired ones', [variant('720-h264', '2026-01-01')], false],
+  ])('is decided by %s', (_name, variants, locked) => {
+    expect(isFpsLocked(sequence({ variants }))).toBe(locked);
+  });
+});
+
+describe('desiredOutputs with per-asset overrides', () => {
+  const find = (asset: Asset, id: string, settings = makeSettings()) =>
+    desiredOutputs(asset, settings).find((output) => output.id === id) as any;
+
+  it('turns a codec on or off per preset', () => {
+    const asset = sequence({
+      presetIds: ['1280', '1920'],
+      probe: probe(3000),
+      overrides: { codecs: { '1280': { h265: true }, '1920': { h265: false } } },
+    });
+
+    expect(ids(asset)).toEqual(['1280-h264', '1280-h265', '1920-h264', 'poster', 'fallback']);
+  });
+
+  it('sets the GOP per preset and the chunk size', () => {
+    const asset = sequence({ overrides: { gop: { '720': 1 }, chunkBytes: 262144 } });
+
+    expect(find(asset, '720-h264')).toMatchObject({ gop: 1, chunkBytes: 262144 });
+    expect(find(asset, '1920-h264')).toMatchObject({ gop: 12, chunkBytes: 262144 });
+  });
+
+  it('takes the CRF of the override over the default', () => {
+    expect(find(sequence({ overrides: { crf: { '720-h264': 18 } } }), '720-h264').crf).toBe(18);
+  });
+
+  it('drops the fallback when it is turned off', () => {
+    expect(ids(sequence({ overrides: { fallback: { enabled: false } } }))).not.toContain(
+      'fallback'
+    );
+    expect(ids(sequence({ overrides: { fallback: { enabled: true } } }))).toContain('fallback');
+  });
+
+  it('sets the width of the fallback', () => {
+    const asset = sequence({ overrides: { fallback: { maxWidth: 1280 }, crf: { fallback: 20 } } });
+
+    expect(find(asset, 'fallback')).toEqual({
+      id: 'fallback',
+      type: 'mp4',
+      maxWidth: 1280,
+      crf: 20,
+    });
+  });
+
+  it('lets an asset choose a preset that is disabled in the defaults', () => {
+    const settings = structuredClone(DEFAULT_SETTINGS);
+
+    expect(ids(sequence({ presetIds: ['1920', '2560'], probe: probe(3000) }), settings)).toEqual([
+      '1920-h264',
+      '1920-h265',
+      '2560-h264',
+      '2560-h265',
+      'poster',
+      'fallback',
+    ]);
+    // Without presetIds only the enabled presets count.
+    expect(ids(sequence({ presetIds: null, probe: probe(3000) }), settings)).not.toContain(
+      '2560-h264'
+    );
+  });
+
+  it('ignores override keys of presets that no longer exist', () => {
+    const asset = sequence({ overrides: { codecs: { '999': { h265: true } }, gop: { '999': 3 } } });
+
+    expect(desiredOutputs(asset, makeSettings())).toEqual(
+      desiredOutputs(sequence(), makeSettings())
+    );
   });
 });

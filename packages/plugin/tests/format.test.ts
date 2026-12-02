@@ -5,6 +5,7 @@ import {
   formatDimensions,
   formatBytes,
   formatDuration,
+  formatFps,
   isActive,
   isJobActive,
   jobProgress,
@@ -230,5 +231,21 @@ describe('formatDuration', () => {
     [7200, '2 h'],
   ])('formats %d seconds as %s', (seconds, text) => {
     expect(formatDuration(seconds)).toBe(text);
+  });
+});
+
+describe('formatFps', () => {
+  it('names the unit', () => {
+    expect(formatFps(30)).toBe('30 fps');
+  });
+
+  it('keeps a fractional frame rate to two decimals', () => {
+    expect(formatFps(29.97)).toBe('29.97 fps');
+    expect(formatFps(23.976)).toBe('23.98 fps');
+    expect(formatFps(12.5)).toBe('12.5 fps');
+  });
+
+  it('is a dash while the frame rate is unknown', () => {
+    expect(formatFps(null)).toBe('—');
   });
 });

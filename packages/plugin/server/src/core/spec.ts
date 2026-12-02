@@ -15,6 +15,8 @@ export interface Variant {
   /** What it was encoded from; variants published by earlier versions have none. */
   output?: Output;
   retiredAt?: string | null;
+  /** Set when the master was replaced after this variant was encoded (D22). */
+  staleReason?: 'master' | null;
 }
 
 /** The fields of an asset row that decide what to encode. */
@@ -24,8 +26,17 @@ export interface Asset {
   common?: { fps?: number } | null;
   presetIds?: string[] | null;
   overrides?: {
+    /** Integer 1-60. */
+    fps?: number;
+    /** By output id, including `fallback`. */
     crf?: Record<string, number>;
     posterTime?: number;
+    /** By preset id. */
+    codecs?: Record<string, { h264?: boolean; h265?: boolean }>;
+    /** By preset id, integer >= 1. */
+    gop?: Record<string, number>;
+    chunkBytes?: number;
+    fallback?: { enabled?: boolean; maxWidth?: number };
     audio?: boolean;
     mode?: string;
   } | null;
@@ -36,10 +47,13 @@ const CODECS = ['h264', 'h265'] as const;
 
 const sequenceOutputs = (asset: Asset, settings: Settings): AfOutput[] => {
   const { presetIds, overrides, probe } = asset;
-  const outputs: AfOutput[] = settings.sequencePresets
-    .filter((preset) => preset.enabled && (!presetIds?.length || presetIds.includes(preset.id)))
-    .flatMap((preset) =>
-      CODECS.filter((codec) => preset[codec].enabled).map((codec) => {
+  // An asset that names its presets gets exactly those, enabled in the defaults or not.
+  const presets = presetIds?.length
+    ? settings.sequencePresets.filter((preset) => presetIds.includes(preset.id))
+    : settings.sequencePresets.filter((preset) => preset.enabled);
+  const outputs: AfOutput[] = presets.flatMap((preset) =>
+    CODECS.filter((codec) => overrides?.codecs?.[preset.id]?.[codec] ?? preset[codec].enabled).map(
+      (codec) => {
         const id = `${preset.id}-${codec}`;
         return {
           id,
@@ -47,11 +61,12 @@ const sequenceOutputs = (asset: Asset, settings: Settings): AfOutput[] => {
           maxWidth: preset.maxWidth,
           codec,
           crf: overrides?.crf?.[id] ?? preset[codec].crf,
-          gop: preset.gop,
-          chunkBytes: settings.chunkBytes,
+          gop: overrides?.gop?.[preset.id] ?? preset.gop,
+          chunkBytes: overrides?.chunkBytes ?? settings.chunkBytes,
         };
-      })
-    );
+      }
+    )
+  );
   if (!probe) return outputs;
 
   // An output wider than the source duplicates a narrower one, unless its codec has no other.
@@ -82,14 +97,38 @@ export const desiredOutputs = (asset: Asset, settings: Settings): Output[] => {
     return [hls, poster];
   }
 
-  const fallback: Output = {
-    id: 'fallback',
-    type: 'mp4',
-    maxWidth: settings.fallback.maxWidth,
-    crf: overrides?.crf?.fallback ?? settings.fallback.crf,
-  };
-  return [...sequenceOutputs(asset, settings), poster, fallback];
+  const fallback: Output[] =
+    overrides?.fallback?.enabled === false
+      ? []
+      : [
+          {
+            id: 'fallback',
+            type: 'mp4',
+            maxWidth: overrides?.fallback?.maxWidth ?? settings.fallback.maxWidth,
+            crf: overrides?.crf?.fallback ?? settings.fallback.crf,
+          },
+        ];
+  return [...sequenceOutputs(asset, settings), poster, ...fallback];
 };
+
+/**
+ * The frame rate a sequence is re-timed to: the master's, capped by the asset's override or the
+ * default (a stream: by `streamMaxFps`). Undefined until the master is probed.
+ */
+export const sequenceFpsOf = (asset: Asset, settings: Settings): number | undefined => {
+  const { probe, overrides } = asset;
+  if (!probe) return undefined;
+  const cap =
+    asset.kind === 'stream' ? settings.streamMaxFps : (overrides?.fps ?? settings.sequenceFps);
+  return Math.min(probe.fps, cap);
+};
+
+/** Whether a live sequence or stream variant fixes the frame rate (D22). */
+export const isFpsLocked = (asset: Asset): boolean =>
+  (asset.variants ?? []).some(
+    (variant) =>
+      !variant.retiredAt && variant.outputId !== 'poster' && variant.outputId !== 'fallback'
+  );
 
 export interface JobSpecInput {
   asset: Asset;

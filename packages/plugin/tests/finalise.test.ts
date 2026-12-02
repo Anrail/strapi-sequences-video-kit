@@ -1,13 +1,11 @@
 import { promises } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
-import { validateJobSpec } from 'sequences-video-kit-processor/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { UPLOAD_SESSION_UID } from '../server/src/constants';
 import { processorEnv, runProcessor, type ExecFile } from '../server/src/core/exec';
 import { DEFAULT_SETTINGS } from '../server/src/core/settings';
-import { desiredOutputs, type Asset } from '../server/src/core/spec';
 import { createStore } from '../server/src/core/upload-store';
 import assetsService from '../server/src/services/assets';
 import runnerService from '../server/src/services/runner';
@@ -109,8 +107,6 @@ const assembled = async (
   await store().create('5', CONTENT.length, 64);
   await store().writePart('5', 0, bytes(CONTENT));
 };
-
-const source = (jobId: number) => join(workDir, 'jobs', String(jobId), 'source');
 
 const exists = (path: string) =>
   promises.access(path).then(
@@ -239,8 +235,9 @@ describe('finaliseMaster', () => {
     });
   });
 
-  it('updates the asset, queues the first job and moves the file to it', async () => {
-    const { service, tables, settings, strapi } = setup();
+  it('records the master on a draft asset, queues no job and clears the upload', async () => {
+    const { service, tables, strapi, services } = setup();
+    const enqueue = vi.spyOn(services.runner as ReturnType<typeof runnerService>, 'enqueue');
     await assembled(tables);
 
     await service.finaliseMaster(5);
@@ -250,26 +247,26 @@ describe('finaliseMaster', () => {
     expect(asset).toMatchObject({
       sourceFileId: tables.files[0].id,
       common: { fps: 30 },
-      status: 'queued',
+      status: 'draft',
       error: null,
     });
     expect(asset.probe).toEqual(PROBE);
     expect(tables.sessions[0].status).toBe('done');
 
-    expect(tables.jobs).toHaveLength(1);
-    const [job] = tables.jobs;
-    expect(job).toMatchObject({ assetId: 1, status: 'queued', priority: 0, attempts: 0 });
-    expect(job.spec.outputs).toEqual(desiredOutputs(asset as unknown as Asset, settings));
-    expect(job.spec.source).toEqual({
-      url: 'https://api.example.com/uploads/master.mov',
-      bytes: 10,
-      name: 'master.mov',
-    });
-    expect(job.spec.common).toEqual({ fps: 30 });
-    expect(validateJobSpec(job.spec)).toMatchObject({ ok: true });
-
-    expect(await promises.readFile(source(job.id), 'utf8')).toBe(CONTENT);
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(tables.jobs).toEqual([]);
     expect(await store().exists('5')).toBe(false);
+    expect(await exists(join(workDir, 'jobs'))).toBe(false);
+  });
+
+  it('takes the frame rate from the sequenceFps default', async () => {
+    const { service, tables, settings } = setup();
+    settings.sequenceFps = 24;
+    await assembled(tables);
+
+    await service.finaliseMaster(5);
+
+    expect(tables.assets[0].common).toEqual({ fps: 24 });
   });
 
   it('keeps the rate of a slower source', async () => {
@@ -289,20 +286,6 @@ describe('finaliseMaster', () => {
     await service.finaliseMaster(5);
 
     expect(tables.assets[0].common).toEqual({ fps: 48 });
-    expect(validateJobSpec(tables.jobs[0].spec)).toMatchObject({ ok: true });
-  });
-
-  it('copies the file when the job directory is on another device', async () => {
-    const { service, tables } = setup();
-    await assembled(tables);
-    const rename = vi.spyOn(promises, 'rename').mockRejectedValueOnce(exitError('EXDEV'));
-
-    await service.finaliseMaster(5);
-
-    expect(rename).toHaveBeenCalledTimes(1);
-    expect(tables.sessions[0].status).toBe('done');
-    expect(await promises.readFile(source(1), 'utf8')).toBe(CONTENT);
-    expect(await store().exists('5')).toBe(false);
   });
 
   it('fails the session and the asset when the file cannot be stored', async () => {
@@ -372,7 +355,7 @@ describe('finaliseMaster', () => {
     await Promise.all([service.finaliseMaster(5), service.finaliseMaster(5)]);
 
     expect(media.upload.upload).toHaveBeenCalledTimes(1);
-    expect(tables.jobs).toHaveLength(1);
+    expect(tables.jobs).toEqual([]);
     expect(tables.sessions[0].status).toBe('done');
   });
 });
@@ -456,35 +439,6 @@ describe('remove while the master is being stored', () => {
     expect(tables.jobs).toEqual([]);
   });
 
-  it('cancels and removes the job that the finalisation was already queueing', async () => {
-    const context = setup();
-    const { service, tables, media } = context;
-    await assembled(tables);
-    const runner = context.services.runner as ReturnType<typeof runnerService>;
-    const queueing = gate();
-    const enqueue = runner.enqueue;
-    const enqueued = vi.spyOn(runner, 'enqueue').mockImplementationOnce(async (input) => {
-      await queueing.closed;
-      return enqueue(input);
-    });
-    const cancel = vi.spyOn(runner, 'cancel');
-    const finalised = service.finaliseMaster(5);
-    await vi.waitFor(() => expect(enqueued).toHaveBeenCalled());
-
-    const removed = service.remove(1);
-    await settle();
-
-    expect(media.folder.deleteByIds).not.toHaveBeenCalled();
-
-    queueing.open();
-    await Promise.all([finalised, removed]);
-
-    expect(cancel).toHaveBeenCalledWith(1);
-    expect(tables.jobs).toEqual([]);
-    expect(tables.files).toEqual([]);
-    expect(await exists(join(workDir, 'jobs', '1'))).toBe(false);
-  });
-
   /** What a discarded master leaves: no file, an aborted session and no job. */
   const expectDiscarded = ({ tables, media }: ReturnType<typeof setup>) => {
     expect(media.upload.upload).toHaveBeenCalledTimes(1);
@@ -540,8 +494,9 @@ describe('create with a Media Library file', () => {
     size: 0.01,
   };
 
-  it('probes the public file path and queues at once', async () => {
-    const { service, tables, execFile, media, settings } = setup();
+  it('probes the public file path and records the master without a job', async () => {
+    const { service, tables, execFile, media, services } = setup();
+    const enqueue = vi.spyOn(services.runner as ReturnType<typeof runnerService>, 'enqueue');
     tables.files.push({ ...file });
 
     const asset = await service.create(input, { id: 7 });
@@ -554,21 +509,14 @@ describe('create with a Media Library file', () => {
     ]);
     expect(media.upload.upload).not.toHaveBeenCalled();
     expect(asset).toMatchObject({
-      status: 'queued',
+      status: 'draft',
       sourceFileId: 8,
       probe: PROBE,
       common: { fps: 30 },
     });
-    expect(tables.jobs).toHaveLength(1);
-    const { spec, priority } = tables.jobs[0];
-    expect(priority).toBe(0);
-    expect(spec.outputs).toEqual(desiredOutputs(asset as unknown as Asset, settings));
-    expect(spec.source).toEqual({
-      url: 'https://api.example.com/uploads/about_ab12.mov',
-      bytes: 10,
-      name: 'about.mov',
-    });
-    expect(validateJobSpec(spec)).toMatchObject({ ok: true });
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(tables.jobs).toEqual([]);
+    expect(await exists(join(workDir, 'jobs'))).toBe(false);
   });
 
   it('probes the url of a file of another provider', async () => {
@@ -579,7 +527,7 @@ describe('create with a Media Library file', () => {
     await service.create(input, { id: 7 });
 
     expect(execFile.mock.calls[0][1][2]).toBe(url);
-    expect(tables.jobs[0].spec.source.url).toBe(url);
+    expect(tables.assets[0].sourceFileId).toBe(8);
   });
 
   it.each([
@@ -646,7 +594,8 @@ describe('uploads after the last part', () => {
     await uploadsService({ strapi }).complete(5);
 
     await vi.waitFor(() => expect(tables.sessions[0].status).toBe('done'));
-    expect(tables.assets[0].status).toBe('queued');
+    expect(tables.assets[0].status).toBe('draft');
+    expect(tables.jobs).toEqual([]);
   });
 
   it.each(['assembled', 'storing', 'done', 'failed', 'expired', 'aborted'])(

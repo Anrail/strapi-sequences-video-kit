@@ -10,12 +10,14 @@ import { ACTION_MANAGE, assetUrl, errorMessage } from '../api';
 import type { AssetDetail } from '../api';
 import { CopyField } from '../components/CopyField';
 import { EncodeActions } from '../components/EncodeActions';
+import { EncodingSettings } from '../components/EncodingSettings';
 import { JobsPanel } from '../components/JobsPanel';
 import { ScrubPreview } from '../components/ScrubPreview';
 import { ReplaceMaster } from '../components/ReplaceMaster';
 import { ToneBadge } from '../components/ToneBadge';
 import { VariantsTable } from '../components/VariantsTable';
-import { formatBytes, formatDimensions, isJobActive, statusTone } from '../utils/format';
+import { assetStatus } from '../utils/encodeControls';
+import { formatBytes, formatDimensions, isJobActive } from '../utils/format';
 import { previewOptions } from '../utils/preview';
 import { getTranslation } from '../utils/getTranslation';
 
@@ -55,7 +57,8 @@ const Master = ({ asset, action }: { asset: AssetDetail; action?: ReactNode }) =
   const { formatNumber } = useIntl();
   const { probe, posterUrl, noMaster } = asset;
   const decimal = (value: number) => formatNumber(value, { maximumFractionDigits: 2 });
-  const sequenceFps = asset.common?.fps;
+  // What a start would use now; the stored rate once it is locked.
+  const sequenceFps = asset.fps ?? asset.common?.fps;
 
   const facts = probe
     ? [
@@ -214,7 +217,9 @@ const AssetPage = () => {
         if (stopped) return;
         setAsset(data.data);
         setError(null);
-        polling = data.data.jobs.some((job) => isJobActive(job.status));
+        // Also while the server stores an uploaded master, which ends without a job (D22).
+        polling =
+          data.data.status === 'uploading' || data.data.jobs.some((job) => isJobActive(job.status));
       } catch (err) {
         if (stopped) return;
         setError(errorMessage(err, fallback));
@@ -233,6 +238,7 @@ const AssetPage = () => {
   const reload = () => setVersion((value) => value + 1);
   const preview = useMemo(() => previewOptions(asset?.variants ?? []), [asset?.variants]);
   const title = asset?.title ?? t('asset.title');
+  const badge = asset && assetStatus(asset.status, asset.sourceFileId !== null && !asset.noMaster);
 
   return (
     <>
@@ -246,9 +252,7 @@ const AssetPage = () => {
             </Link>
           }
           secondaryAction={
-            asset && (
-              <ToneBadge tone={statusTone(asset.status)}>{t(`status.${asset.status}`)}</ToneBadge>
-            )
+            badge && <ToneBadge tone={badge.tone}>{t(`status.${badge.label}`)}</ToneBadge>
           }
           primaryAction={
             asset &&
@@ -290,6 +294,13 @@ const AssetPage = () => {
                     )
                   }
                 />
+                <Panel title={t('assetSettings.title')}>
+                  <EncodingSettings
+                    asset={asset}
+                    canManage={Boolean(allowedActions.canManage)}
+                    onSaved={setAsset}
+                  />
+                </Panel>
                 {preview.length > 0 && (
                   <Panel title={t('preview.title')}>
                     <ScrubPreview options={preview} posterUrl={asset.posterUrl} />

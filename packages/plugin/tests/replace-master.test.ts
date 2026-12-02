@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ExecFile } from '../server/src/core/exec';
 import { DEFAULT_SETTINGS } from '../server/src/core/settings';
+import { signatureOf } from '../server/src/core/signature';
 import { desiredOutputs, type Asset } from '../server/src/core/spec';
 import assetsService from '../server/src/services/assets';
 import runnerService from '../server/src/services/runner';
@@ -112,7 +113,7 @@ describe('replace master', () => {
     });
   });
 
-  it('stores the new master, then removes the old one, and queues every output', async () => {
+  it('stores the new master, then removes the old one, and queues no job', async () => {
     const context = setup();
     const id = await upload(context);
     const order: string[] = [];
@@ -134,12 +135,11 @@ describe('replace master', () => {
     const asset = context.tables.assets[0];
     expect(asset.sourceFileId).not.toBe(9);
     expect(asset.sourceFileId).toBe(context.tables.files.at(-1)!.id);
-    expect(asset).toMatchObject({ common: { fps: 30 }, status: 'queued', error: null });
+    // The rate is locked by the live variant: it stays.
+    expect(asset).toMatchObject({ common: { fps: 30 }, status: 'ready' });
     expect(asset.probe).toMatchObject({ width: 1920, height: 1080 });
-    expect(context.tables.jobs).toHaveLength(1);
-    expect(context.tables.jobs[0].spec.outputs).toEqual(
-      desiredOutputs(asset as unknown as Asset, context.settings)
-    );
+    expect(context.tables.jobs).toEqual([]);
+    expect(await promises.readdir(workDir)).not.toContain('jobs');
     expect(context.strapi.log.error).not.toHaveBeenCalled();
   });
 
@@ -157,7 +157,7 @@ describe('replace master', () => {
     expect(context.tables.assets[0].sourceFileId).not.toBe(9);
   });
 
-  it('fails the session and leaves the asset alone when the frame rate would change', async () => {
+  it('fails the session and leaves the asset alone when the new master is slower than the lock', async () => {
     const context = setup({ ...REPORT, fps: 24 });
     const id = await upload(context);
 
@@ -165,7 +165,7 @@ describe('replace master', () => {
     await vi.waitFor(() => expect(context.tables.sessions[0].status).toBe('failed'));
 
     expect(context.tables.sessions[0].error).toBe(
-      'The new master has a different frame rate (30 → 24); create a new asset instead'
+      'The new master has a lower frame rate (24 < 30); create a new asset instead'
     );
     expect(context.tables.assets[0]).toMatchObject({
       status: 'ready',
@@ -177,6 +177,16 @@ describe('replace master', () => {
     expect(context.tables.jobs).toEqual([]);
     expect(context.media.upload.upload).not.toHaveBeenCalled();
     expect(context.media.upload.remove).not.toHaveBeenCalled();
+  });
+
+  it('re-times a faster master to the locked rate', async () => {
+    const context = setup({ ...REPORT, fps: 31 });
+    const id = await upload(context);
+
+    await context.uploads.complete(id);
+    await vi.waitFor(() => expect(context.tables.sessions[0].status).toBe('done'));
+
+    expect(context.tables.assets[0].common).toEqual({ fps: 30 });
   });
 
   it('restores the previous status when the replacement is aborted', async () => {
@@ -213,5 +223,76 @@ describe('replace master', () => {
     expect(context.tables.sessions[0]).toMatchObject({ status: 'failed' });
     expect(context.tables.assets[0]).toMatchObject({ status: 'ready', sourceFileId: 9 });
     expect(context.tables.assets[0].error).toBeUndefined();
+  });
+});
+
+/** The asset with one live variant per desired output, as the publisher records them. */
+const encodeAll = (context: ReturnType<typeof setup>) => {
+  const row = context.tables.assets[0];
+  row.variants = desiredOutputs(row as unknown as Asset, context.settings).map((output) => ({
+    outputId: output.id,
+    signature: signatureOf(output, row.common),
+    output: structuredClone(output),
+  }));
+  return row;
+};
+
+describe('replace master marks the variants stale', () => {
+  it('marks every live variant and none that is retired, queues nothing', async () => {
+    const context = setup();
+    const row = encodeAll(context);
+    row.variants.push({ outputId: '720-h264', signature: 'old', retiredAt: '2026-01-01' });
+    const id = await upload(context);
+
+    await context.uploads.complete(id);
+    await vi.waitFor(() => expect(context.tables.sessions[0].status).toBe('done'));
+
+    const live = row.variants.filter((variant: Row) => !variant.retiredAt);
+    expect(live.length).toBeGreaterThan(2);
+    expect(live.every((variant: Row) => variant.staleReason === 'master')).toBe(true);
+    expect(row.variants.at(-1).staleReason).toBeUndefined();
+    expect(row.status).toBe('ready');
+    expect(context.tables.jobs).toEqual([]);
+  });
+
+  it('shows them stale with the master as the change, and the asset outdated', async () => {
+    const context = setup();
+    encodeAll(context);
+    const id = await upload(context);
+    expect((await context.assets.get(1)).outdated).toBe(false);
+
+    await context.uploads.complete(id);
+    await vi.waitFor(() => expect(context.tables.sessions[0].status).toBe('done'));
+
+    const asset = await context.assets.get(1);
+    expect(asset.outdated).toBe(true);
+    expect(asset.status).toBe('ready');
+    expect(asset.diff.stale.length).toBeGreaterThan(2);
+    expect(asset.diff.stale.every((item) => item.changed.join() === 'master')).toBe(true);
+  });
+
+  it('recomputes the frame rate of an asset that is not locked', async () => {
+    const context = setup();
+    context.tables.assets[0].variants = [{ outputId: 'poster', signature: 's' }];
+    context.tables.assets[0].common = { fps: 12 };
+    const id = await upload(context);
+
+    await context.uploads.complete(id);
+    await vi.waitFor(() => expect(context.tables.sessions[0].status).toBe('done'));
+
+    expect(context.tables.assets[0].common).toEqual({ fps: 30 });
+    expect(context.tables.assets[0].status).toBe('ready');
+  });
+
+  it('keeps an asset without a live variant a draft', async () => {
+    const context = setup();
+    Object.assign(context.tables.assets[0], { variants: [], status: 'failed', error: 'x' });
+    const id = await upload(context);
+
+    await context.uploads.complete(id);
+    await vi.waitFor(() => expect(context.tables.sessions[0].status).toBe('done'));
+
+    expect(context.tables.assets[0]).toMatchObject({ status: 'draft', error: null });
+    expect(context.tables.jobs).toEqual([]);
   });
 });

@@ -19,7 +19,7 @@ export const SnippetEditor = ({ kind, value, disabled, onChange }: Props) => {
   // The braces of the hint are text, not ICU arguments.
   const t = (id: string, values?: Record<string, string>) =>
     formatMessage({ id: getTranslation(id) }, values);
-  const hint = t('snippets.hint', {
+  const hint = t('hint.snippets', {
     slug: '{{slug}}',
     apiUrl: '{{apiUrl}}',
     title: '{{title}}',

@@ -112,6 +112,26 @@ describe('admin controller', () => {
     expect(remove.body).toBeUndefined();
   });
 
+  it('answers 409 when the frame rate cannot change and 400 for bad overrides', async () => {
+    const { controller, assets } = setup();
+    assets.update.mockRejectedValueOnce(
+      conflict('the frame rate is locked: asset 3 has published variants')
+    );
+    assets.update.mockRejectedValueOnce(
+      badRequest('overrides.fps must be an integer from 1 to 60')
+    );
+    const body = { overrides: { fps: 24 } };
+    const locked = makeContext({ params: { id: '3' }, body });
+    const invalid = makeContext({ params: { id: '3' }, body });
+
+    await controller.updateAsset(locked);
+    await controller.updateAsset(invalid);
+
+    expect(locked.status).toBe(409);
+    expect(invalid.status).toBe(400);
+    expect(assets.update).toHaveBeenCalledWith(3, body);
+  });
+
   it.each([
     ['retryJob', 'retry'],
     ['cancelJob', 'cancel'],

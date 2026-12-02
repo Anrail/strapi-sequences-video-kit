@@ -116,10 +116,11 @@ describe('outdated detection', () => {
 
     expect(await summary()).toEqual([
       [1, false, 0, 0, 0],
-      [2, false, 0, 0, 1],
+      // Asset 2 names the preset itself: it keeps it, enabled in the defaults or not (D22).
+      [2, false, 0, 0, 0],
       [3, false, 0, 0, 1],
     ]);
-    await expect(service.get(2)).resolves.toMatchObject({
+    await expect(service.get(3)).resolves.toMatchObject({
       outdated: false,
       diff: { missing: [], stale: [], obsolete: ['1280-h264'] },
     });

@@ -12,9 +12,16 @@ format) stored by the project's upload provider. Encoding runs on your own serve
 
 - A **Sequences & Video** page with a **Sequences** gallery: poster, status, size, frames, total
   weight and job progress.
-- **Add**: a title, a slug (fixed after creation), a master video and the presets. The upload is
-  chunked and resumable: pause it, or after a reload choose **Resume upload** on the card and
-  select the same file.
+- **Add**: a title, a slug (fixed after creation), a master video and, under Advanced, the asset's
+  own encoding settings. The upload is chunked and resumable: pause it, or after a reload choose
+  **Resume upload** on the card and select the same file. Nothing is encoded yet: the asset is
+  **Ready to encode** until you press **Start encoding** (on its card, its table row or its page);
+  **Stop** cancels a queued or running job.
+- **Encoding settings per asset**, on top of the defaults: frame rate, presets and the codecs of
+  each, CRF per output, GOP per preset, chunk size, poster time, fallback MP4 (on/off, width, CRF).
+  Every field explains itself in the admin. Saving encodes nothing; it marks the affected variants
+  out of date. The frame rate is fixed once the asset has published variants (create a new asset
+  to change it); replacing the master marks every variant out of date.
 - Encoded variants (width and codec), a poster and a fallback MP4.
 - An asset page with the variants table, jobs (progress, log, *Retry*, *Cancel*), *Delete* and a
   copy field: slug, content API URL, the manifest URL of each variant and a code snippet.
@@ -137,9 +144,10 @@ Kept in the plugin store, separate from `config`. This version uses these defaul
 | Chunk size | 1 MiB (target) |
 | Fallback MP4 | H.264, max width 720, CRF 26 |
 | Stream settings (for later) | 480p, 720p and 1080p rungs; small master up to 480p; 30 fps at most |
+| Frame rate | 30 fps (1 to 60) |
 | Copy snippet | `<CommonVideoScroller slug="{{slug}}" section=".your-section" />` |
 
-A source faster than 30 fps is re-timed to 30. A preset wider than the source is skipped, unless
+A source faster than the frame rate (the asset's own, else the default) is re-timed to it. A preset wider than the source is skipped, unless
 its codec would be left with no output.
 
 ## Upload limits

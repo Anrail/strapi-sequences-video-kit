@@ -4,7 +4,8 @@ import { useIntl } from 'react-intl';
 import { Link } from 'react-router-dom';
 
 import type { AssetRow } from '../api';
-import { formatBytes, formatDimensions, statusTone, variantLabel } from '../utils/format';
+import { assetStatus } from '../utils/encodeControls';
+import { formatBytes, formatDimensions, formatFps, variantLabel } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
 import { ToneBadge } from './ToneBadge';
 
@@ -17,6 +18,7 @@ export const AssetCard = ({ asset }: { asset: AssetRow }) => {
     formatMessage({ id: getTranslation(id) }, values);
 
   const { job, status } = asset;
+  const badge = assetStatus(status, asset.hasMaster);
   const sizes = asset.variantIds.filter((id) => !PLAIN_OUTPUTS.includes(id));
   const percent = Math.round(job?.progress?.percent ?? 0);
   const failed = status === 'failed' || status === 'broken';
@@ -24,7 +26,7 @@ export const AssetCard = ({ asset }: { asset: AssetRow }) => {
   const decimal = (value: number) => formatNumber(value, { maximumFractionDigits: 1 });
   const facts = [
     ...(asset.width && asset.height ? [formatDimensions(asset.width, asset.height)] : []),
-    ...(asset.fps ? [t('card.fps', { fps: decimal(asset.fps) })] : []),
+    ...(asset.fps ? [formatFps(asset.fps)] : []),
     ...(asset.duration ? [t('card.seconds', { seconds: decimal(asset.duration) })] : []),
     ...(asset.frames === null ? [] : [t('card.frames', { count: asset.frames })]),
     ...(asset.bytes > 0 ? [formatBytes(asset.bytes)] : []),
@@ -61,7 +63,7 @@ export const AssetCard = ({ asset }: { asset: AssetRow }) => {
                 </Typography>
                 <Flex shrink={0} gap={1}>
                   {asset.outdated && <ToneBadge tone="warning">{t('card.outdated')}</ToneBadge>}
-                  <ToneBadge tone={statusTone(status)}>{t(`status.${status}`)}</ToneBadge>
+                  <ToneBadge tone={badge.tone}>{t(`status.${badge.label}`)}</ToneBadge>
                 </Flex>
               </Flex>
               {facts.length > 0 && (
