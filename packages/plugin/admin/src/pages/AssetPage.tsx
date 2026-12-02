@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { Box, Button, Dialog, Flex, Link, Loader, Typography } from '@strapi/design-system';
-import { ArrowLeft, Images, Trash } from '@strapi/icons';
+import { ArrowLeft, ChevronDown, Images, Trash } from '@strapi/icons';
 import { Layouts, Page, useFetchClient, useNotification, useRBAC } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
@@ -17,39 +17,95 @@ import { ReplaceMaster } from '../components/ReplaceMaster';
 import { ToneBadge } from '../components/ToneBadge';
 import { VariantsTable } from '../components/VariantsTable';
 import { assetStatus } from '../utils/encodeControls';
-import { formatBytes, formatDimensions, isJobActive } from '../utils/format';
+import { formatBytes, formatDimensions, isJobActive, jobTone } from '../utils/format';
 import { previewOptions } from '../utils/preview';
 import { getTranslation } from '../utils/getTranslation';
+import { overrideCount, readSections, toggleSection, writeSections } from '../utils/sections';
+import type { SectionId, SectionState } from '../utils/sections';
 
 const POLL_MS = 3000;
 const PERMISSIONS = [{ action: ACTION_MANAGE, subject: null }];
 
 const useTranslate = () => {
   const { formatMessage } = useIntl();
-  return (id: string, values?: Record<string, string>) =>
+  return (id: string, values?: Record<string, string | number>) =>
     formatMessage({ id: getTranslation(id) }, values);
 };
 
-interface PanelProps {
+const HEADER_BUTTON: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: '0.8rem',
+  width: '100%',
+  padding: 0,
+  border: 0,
+  background: 'none',
+  color: 'inherit',
+  font: 'inherit',
+  textAlign: 'left',
+  cursor: 'pointer',
+};
+
+interface SectionProps {
+  id: SectionId;
   title: string;
-  /** Next to the title. */
+  open: boolean;
+  onToggle: (id: SectionId) => void;
+  /** In the header of a collapsed section, so that it still says something. */
+  summary?: ReactNode;
+  /** Next to the title; not part of the toggle. */
   action?: ReactNode;
+  /** The content stays mounted while collapsed, so that what was typed in it survives. */
+  keepMounted?: boolean;
   children: ReactNode;
 }
 
-const Panel = ({ title, action, children }: PanelProps) => (
-  <Box padding={5} background="neutral0" shadow="tableShadow" hasRadius>
-    <Flex direction="column" alignItems="stretch" gap={4}>
-      <Flex justifyContent="space-between" gap={3} wrap="wrap">
-        <Typography variant="delta" tag="h2">
-          {title}
-        </Typography>
-        {action}
+/** A full-width card that collapses to its header. */
+const Section = ({
+  id,
+  title,
+  open,
+  onToggle,
+  summary,
+  action,
+  keepMounted,
+  children,
+}: SectionProps) => {
+  const contentId = `svk-section-${id}`;
+
+  return (
+    <Box padding={5} background="neutral0" shadow="tableShadow" hasRadius>
+      <Flex direction="column" alignItems="stretch" gap={4}>
+        <Flex justifyContent="space-between" gap={3} wrap="wrap">
+          <Box tag="h2" flex="1" style={{ margin: 0 }}>
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={contentId}
+              style={HEADER_BUTTON}
+              onClick={() => onToggle(id)}
+            >
+              <ChevronDown
+                aria-hidden
+                style={{ flexShrink: 0, transform: open ? undefined : 'rotate(-90deg)' }}
+              />
+              <Typography variant="delta" tag="span" style={{ flex: 1 }}>
+                {title}
+              </Typography>
+              {!open && summary}
+            </button>
+          </Box>
+          {action}
+        </Flex>
+        {(open || keepMounted) && (
+          <Box id={contentId} hidden={!open}>
+            {children}
+          </Box>
+        )}
       </Flex>
-      {children}
-    </Flex>
-  </Box>
-);
+    </Box>
+  );
+};
 
 /** The master in one row: a thumbnail, its facts and, to the right, `action`. */
 const Master = ({ asset, action }: { asset: AssetDetail; action?: ReactNode }) => {
@@ -203,6 +259,7 @@ const AssetPage = () => {
   /** Raised to read the asset again. */
   const [version, setVersion] = useState(0);
   const [confirming, setConfirming] = useState(false);
+  const [sections, setSections] = useState<SectionState>(() => readSections(localStorage));
   const fallback = t('asset.error');
 
   useEffect(() => {
@@ -236,6 +293,15 @@ const AssetPage = () => {
   }, [get, id, fallback, version]);
 
   const reload = () => setVersion((value) => value + 1);
+  const toggle = (section: SectionId) =>
+    setSections((current) => {
+      const next = toggleSection(current, section);
+      writeSections(localStorage, next);
+      return next;
+    });
+  const section = (name: SectionId) => ({ id: name, open: sections[name], onToggle: toggle });
+  const custom = asset ? overrideCount(asset) : 0;
+  const activeJob = asset?.jobs.find((job) => isJobActive(job.status));
   const preview = useMemo(() => previewOptions(asset?.variants ?? []), [asset?.variants]);
   const title = asset?.title ?? t('asset.title');
   const badge = asset && assetStatus(asset.status, asset.sourceFileId !== null && !asset.noMaster);
@@ -294,36 +360,58 @@ const AssetPage = () => {
                     )
                   }
                 />
-                <Panel title={t('assetSettings.title')}>
+                {preview.length > 0 && (
+                  <Section {...section('preview')} title={t('preview.title')}>
+                    <ScrubPreview options={preview} posterUrl={asset.posterUrl} />
+                  </Section>
+                )}
+                <Section
+                  {...section('encoding')}
+                  title={t('assetSettings.title')}
+                  summary={
+                    <Typography variant="pi" textColor="neutral600">
+                      {custom > 0
+                        ? t('assetSettings.summaryCustom', { count: custom })
+                        : t('assetSettings.summaryDefaults')}
+                    </Typography>
+                  }
+                  keepMounted
+                >
                   <EncodingSettings
                     asset={asset}
                     canManage={Boolean(allowedActions.canManage)}
                     onSaved={setAsset}
                   />
-                </Panel>
-                {preview.length > 0 && (
-                  <Panel title={t('preview.title')}>
-                    <ScrubPreview options={preview} posterUrl={asset.posterUrl} />
-                  </Panel>
-                )}
-                <Panel title={t('copy.title')}>
+                </Section>
+                <Section {...section('copy')} title={t('copy.title')}>
                   <CopyField copy={asset.copy} />
-                </Panel>
-                <Panel
+                </Section>
+                <Section
+                  {...section('variants')}
                   title={t('variants.title')}
                   action={
                     allowedActions.canManage && <EncodeActions asset={asset} onChanged={reload} />
                   }
                 >
                   <VariantsTable variants={asset.variants} diff={asset.diff} />
-                </Panel>
-                <Panel title={t('jobs.title')}>
+                </Section>
+                <Section
+                  {...section('jobs')}
+                  title={t('jobs.title')}
+                  summary={
+                    activeJob && (
+                      <ToneBadge tone={jobTone(activeJob.status)}>
+                        {t(`jobs.status.${activeJob.status}`)}
+                      </ToneBadge>
+                    )
+                  }
+                >
                   <JobsPanel
                     jobs={asset.jobs}
                     canManage={Boolean(allowedActions.canManage)}
                     onChanged={reload}
                   />
-                </Panel>
+                </Section>
                 {/* Not in the header, which mounts its actions anew when it turns sticky. */}
                 {allowedActions.canManage && (
                   <DeleteDialog asset={asset} open={confirming} onOpenChange={setConfirming} />

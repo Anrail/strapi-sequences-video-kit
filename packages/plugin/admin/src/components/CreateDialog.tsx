@@ -7,14 +7,23 @@ import {
   Field,
   Flex,
   Modal,
+  TextButton,
   TextInput,
   Typography,
 } from '@strapi/design-system';
+import { ArrowClockwise, CheckCircle, WarningCircle } from '@strapi/icons';
 import { useFetchClient } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
 import { useNavigate } from 'react-router-dom';
 
-import { ASSETS_URL, SETTINGS_URL, errorMessage } from '../api';
+import {
+  ASSETS_URL,
+  SETTINGS_URL,
+  SLUG_CHECK_URL,
+  SLUG_GENERATE_URL,
+  errorMessage,
+  errorStatus,
+} from '../api';
 import type {
   AssetKind,
   AssetRow,
@@ -26,21 +35,16 @@ import type {
 import { toForm, toValues, validateEncoding } from '../utils/encodingForm';
 import type { EncodingForm } from '../utils/encodingForm';
 import { getTranslation } from '../utils/getTranslation';
+import { slugFieldState } from '../utils/slugField';
+import type { SlugCheck } from '../utils/slugField';
 import { EncodingSettingsFields } from './EncodingSettingsFields';
 import { MediaPicker } from './MediaPicker';
 import type { PickedFile } from './MediaPicker';
 import { UploadField } from './UploadField';
 
 const FILE_ID = 'svk-create-master';
-const MAX_SLUG_BASE = 60;
-
-const trimDashes = (text: string) => text.replace(/^-+|-+$/g, '');
-
-/** The rules of the server's `slugify`. */
-const slugify = (title: string): string => {
-  const slug = trimDashes(title.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
-  return trimDashes(slug.slice(0, MAX_SLUG_BASE)) || 'asset';
-};
+/** How long the title and the slug rest before the server is asked about them. */
+const DEBOUNCE_MS = 300;
 
 const useTranslate = () => {
   const { formatMessage } = useIntl();
@@ -124,8 +128,15 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
   const navigate = useNavigate();
 
   const [title, setTitle] = useState('');
-  /** Null while the slug follows the title. */
-  const [editedSlug, setEditedSlug] = useState<string | null>(null);
+  const [slug, setSlug] = useState('');
+  /** The slug was typed, so it no longer follows the title. */
+  const [slugEdited, setSlugEdited] = useState(false);
+  /** Raised to generate the slug from the title again. */
+  const [generation, setGeneration] = useState(0);
+  /** The last answer about a slug; it counts only for that very slug. */
+  const [check, setCheck] = useState<SlugCheck | null>(null);
+  /** Raised to check the same slug again. */
+  const [retry, setRetry] = useState(0);
   const [file, setFile] = useState<File | null>(null);
   const [fromLibrary, setFromLibrary] = useState(false);
   const [picked, setPicked] = useState<PickedFile | null>(null);
@@ -138,7 +149,7 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const slug = editedSlug ?? (title.trim() ? slugify(title) : '');
+  const slugState = slugFieldState(slug, check);
   const hasPresets = kind === 'sequence';
   const defaultsPending = hasPresets && !defaults && !defaultsFailed;
   const locked = creating || assetId !== null;
@@ -166,6 +177,60 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
     };
   }, [get, hasPresets]);
 
+  // The slug follows the title until it is typed: the server derives a free one.
+  useEffect(() => {
+    if (slugEdited) return;
+    const text = title.trim();
+    if (!text) {
+      setSlug('');
+      return;
+    }
+    let stopped = false;
+    const timer = setTimeout(() => {
+      post<{ data: { slug: string } }>(SLUG_GENERATE_URL, { title: text })
+        .then(({ data }) => {
+          if (!stopped) setSlug(data.data.slug);
+        })
+        .catch(() => {
+          // The field stays as it is and can be typed.
+        });
+    }, DEBOUNCE_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [post, title, slugEdited, generation]);
+
+  // Every valid slug is checked; `check` names the slug it is about, so a late answer is ignored.
+  useEffect(() => {
+    if (assetId !== null || slugFieldState(slug, null) !== 'checking') return;
+    let stopped = false;
+    const timer = setTimeout(() => {
+      post<{ data: Omit<SlugCheck, 'slug'> }>(SLUG_CHECK_URL, { slug })
+        .then(({ data }) => {
+          if (!stopped) setCheck({ slug, ...data.data });
+        })
+        .catch(() => {
+          // Create stays disabled; another edit asks again.
+        });
+    }, DEBOUNCE_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+    // `retry` asks again about the same slug.
+  }, [post, slug, assetId, retry]);
+
+  const changeSlug = (next: string) => {
+    setSlug(next);
+    setSlugEdited(true);
+  };
+
+  const regenerate = () => {
+    setSlugEdited(false);
+    setGeneration((value) => value + 1);
+  };
+
   /** The asset page, where the encoding is started. */
   const openAsset = (id: number) => {
     onClose();
@@ -180,7 +245,7 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
       const body: CreateAsset = {
         kind,
         title: title.trim(),
-        slug: slug || undefined,
+        slug,
         presetIds: presetIds ?? undefined,
         overrides: Object.keys(overrides).length > 0 ? overrides : undefined,
         sourceFileId: fromLibrary ? picked?.id : undefined,
@@ -193,7 +258,13 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
       }
       setAssetId(data.data.id);
     } catch (err) {
-      setError(errorMessage(err, t('create.error')));
+      if (errorStatus(err) === 409) {
+        // Taken since it was checked: the field says so, and the next check brings a suggestion.
+        setCheck({ slug, isAvailable: false, suggestion: null });
+        setRetry((value) => value + 1);
+      } else {
+        setError(errorMessage(err, t('create.error')));
+      }
     }
     setCreating(false);
   };
@@ -210,7 +281,11 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
             onClick={() => void create()}
             loading={creating}
             disabled={
-              !title.trim() || !hasSource || defaultsPending || Object.keys(problems).length > 0
+              !title.trim() ||
+              slugState !== 'available' ||
+              !hasSource ||
+              defaultsPending ||
+              Object.keys(problems).length > 0
             }
           >
             {t('create.submit')}
@@ -227,14 +302,70 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
             onChange={(event: ChangeEvent<HTMLInputElement>) => setTitle(event.target.value)}
           />
         </Field.Root>
-        <Field.Root name="slug" hint={t('create.slugHint')}>
+        <Field.Root
+          name="slug"
+          required
+          error={
+            assetId !== null
+              ? undefined
+              : slugState === 'invalid'
+                ? t('create.slugInvalid')
+                : slugState === 'unavailable'
+                  ? t('create.slugUnavailable')
+                  : undefined
+          }
+        >
           <Field.Label>{t('create.slug')}</Field.Label>
           <TextInput
             value={slug}
             disabled={locked}
-            onChange={(event: ChangeEvent<HTMLInputElement>) => setEditedSlug(event.target.value)}
+            onChange={(event: ChangeEvent<HTMLInputElement>) => changeSlug(event.target.value)}
+            endAction={
+              !locked && (
+                <Field.Action
+                  label={t('create.slugRegenerate')}
+                  title={t('create.slugRegenerate')}
+                  disabled={!title.trim()}
+                  onClick={regenerate}
+                >
+                  <ArrowClockwise />
+                </Field.Action>
+              )
+            }
           />
-          <Field.Hint />
+          {assetId === null && slugState === 'invalid' && <Field.Error />}
+          {assetId === null && slugState === 'checking' && (
+            <Typography variant="pi" textColor="neutral600">
+              {t('create.slugChecking')}
+            </Typography>
+          )}
+          {assetId === null && slugState === 'available' && (
+            <Flex gap={1}>
+              <CheckCircle fill="success600" width="1.2rem" height="1.2rem" aria-hidden />
+              <Typography variant="pi" textColor="success600">
+                {t('create.slugAvailable')}
+              </Typography>
+            </Flex>
+          )}
+          {assetId === null && slugState === 'unavailable' && (
+            <Flex gap={2} wrap="wrap" role="alert">
+              <Flex gap={1}>
+                <WarningCircle fill="danger600" width="1.2rem" height="1.2rem" aria-hidden />
+                <Typography variant="pi" textColor="danger600">
+                  {t('create.slugUnavailable')}
+                </Typography>
+              </Flex>
+              {check?.suggestion && (
+                <TextButton disabled={creating} onClick={() => changeSlug(check.suggestion!)}>
+                  {t('create.slugUse', { slug: check.suggestion })}
+                </TextButton>
+              )}
+            </Flex>
+          )}
+          {/* Not a `Field.Hint`, which an error would hide. */}
+          <Typography variant="pi" textColor="neutral600">
+            {t('create.slugHint')}
+          </Typography>
         </Field.Root>
         {assetId === null && (
           <Flex direction="column" alignItems="stretch" gap={2}>

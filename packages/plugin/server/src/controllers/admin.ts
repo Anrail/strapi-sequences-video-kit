@@ -66,6 +66,16 @@ const admin = ({ strapi }: { strapi: Core.Strapi }) => {
         201
       ),
 
+    generateSlug: (ctx: Context) =>
+      respond(ctx, () =>
+        service('assets').generateSlug((ctx.request.body ?? {}) as { title?: unknown })
+      ),
+
+    checkSlug: (ctx: Context) =>
+      respond(ctx, () =>
+        service('assets').checkSlug((ctx.request.body ?? {}) as { slug?: unknown })
+      ),
+
     getAsset: (ctx: Context) =>
       respond(ctx, async () => service('assets').get(idOf(ctx), ctx.request.origin ?? '')),
 

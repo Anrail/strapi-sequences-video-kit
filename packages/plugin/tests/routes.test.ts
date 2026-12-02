@@ -24,6 +24,8 @@ const ADMIN = [
   ['DELETE', '/assets/:id', 'admin.deleteAsset', ACTION_MANAGE],
   ['POST', '/assets/:id/encode', 'admin.encodeAsset', ACTION_MANAGE],
   ['POST', '/assets/bulk-encode', 'admin.bulkEncode', ACTION_SETTINGS],
+  ['POST', '/slugs/generate', 'admin.generateSlug', ACTION_MANAGE],
+  ['POST', '/slugs/check', 'admin.checkSlug', ACTION_MANAGE],
   ['POST', '/jobs/:id/retry', 'admin.retryJob', ACTION_MANAGE],
   ['POST', '/jobs/:id/cancel', 'admin.cancelJob', ACTION_MANAGE],
 ];

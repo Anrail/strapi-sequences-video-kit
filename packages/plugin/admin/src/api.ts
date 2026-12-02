@@ -7,6 +7,8 @@ export const SETTINGS_URL = `${BASE_URL}/settings`;
 export const SETTINGS_IMPACT_URL = `${SETTINGS_URL}/impact`;
 export const ASSETS_URL = `${BASE_URL}/assets`;
 export const BULK_ENCODE_URL = `${ASSETS_URL}/bulk-encode`;
+export const SLUG_GENERATE_URL = `${BASE_URL}/slugs/generate`;
+export const SLUG_CHECK_URL = `${BASE_URL}/slugs/check`;
 export const UPLOADS_URL = `${BASE_URL}/uploads`;
 export const assetUrl = (id: number) => `${ASSETS_URL}/${id}`;
 export const assetEncodeUrl = (id: number) => `${assetUrl(id)}/encode`;
@@ -298,6 +300,10 @@ export interface Settings {
   streamMaxFps: number;
   snippets: { sequence: string; stream: string };
 }
+
+/** The HTTP status the server answered a failed request with. */
+export const errorStatus = (err: unknown): number | undefined =>
+  (err as { response?: { data?: { error?: { status?: number } } } })?.response?.data?.error?.status;
 
 export const errorMessage = (err: unknown, fallback: string): string =>
   (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error

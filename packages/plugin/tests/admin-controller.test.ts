@@ -15,6 +15,8 @@ const setup = () => {
     get: vi.fn(async (_id: number) => ({ id: 3 })),
     update: vi.fn(async (_id: number, _input: unknown) => ({ id: 3, title: 'New' })),
     remove: vi.fn(async (_id: number) => {}),
+    generateSlug: vi.fn(async (_input: unknown) => ({ slug: 'about-2' })),
+    checkSlug: vi.fn(async (_input: unknown) => ({ isAvailable: false, suggestion: 'about-2' })),
   };
   const runner = {
     retry: vi.fn(async (_id: number) => {}),
@@ -110,6 +112,39 @@ describe('admin controller', () => {
     expect(assets.remove).toHaveBeenCalledWith(3);
     expect(remove.status).toBe(204);
     expect(remove.body).toBeUndefined();
+  });
+
+  it('generates a slug and checks one', async () => {
+    const { controller, assets } = setup();
+    const generate = makeContext({ body: { title: 'About' } });
+    const check = makeContext({ body: { slug: 'about' } });
+
+    await controller.generateSlug(generate);
+    await controller.checkSlug(check);
+
+    expect(assets.generateSlug).toHaveBeenCalledWith({ title: 'About' });
+    expect(generate).toMatchObject({ status: 200, body: { data: { slug: 'about-2' } } });
+    expect(assets.checkSlug).toHaveBeenCalledWith({ slug: 'about' });
+    expect(check).toMatchObject({
+      status: 200,
+      body: { data: { isAvailable: false, suggestion: 'about-2' } },
+    });
+  });
+
+  it('passes an empty input to the slug actions when there is no body', async () => {
+    const { controller, assets } = setup();
+    assets.generateSlug.mockRejectedValueOnce(badRequest('title is wrong'));
+    assets.checkSlug.mockRejectedValueOnce(badRequest('slug is wrong'));
+    const generate = makeContext();
+    const check = makeContext();
+
+    await controller.generateSlug(generate);
+    await controller.checkSlug(check);
+
+    expect(assets.generateSlug).toHaveBeenCalledWith({});
+    expect(assets.checkSlug).toHaveBeenCalledWith({});
+    expect(generate.status).toBe(400);
+    expect(check.status).toBe(400);
   });
 
   it('answers 409 when the frame rate cannot change and 400 for bad overrides', async () => {

@@ -31,6 +31,8 @@ export default {
     route('DELETE', '/assets/:id', 'admin.deleteAsset', ACTION_MANAGE),
     route('POST', '/assets/:id/encode', 'admin.encodeAsset', ACTION_MANAGE),
     route('POST', '/assets/bulk-encode', 'admin.bulkEncode', ACTION_SETTINGS),
+    route('POST', '/slugs/generate', 'admin.generateSlug', ACTION_MANAGE),
+    route('POST', '/slugs/check', 'admin.checkSlug', ACTION_MANAGE),
     route('POST', '/jobs/:id/retry', 'admin.retryJob', ACTION_MANAGE),
     route('POST', '/jobs/:id/cancel', 'admin.cancelJob', ACTION_MANAGE),
   ],

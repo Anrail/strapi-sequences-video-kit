@@ -60,7 +60,7 @@ export const ScrubPreview = ({ options, posterUrl }: Props) => {
   /** The last frame of the variant shown before, kept until the new one has drawn its own. */
   const [held, setHeld] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [mode, setMode] = useState<Mode>('fit');
+  const [mode, setMode] = useState<Mode>('actual');
   const [fullscreen, setFullscreen] = useState(false);
   /** The pixels of the canvas: those of the variant. */
   const [size, setSize] = useState(FALLBACK_SIZE);

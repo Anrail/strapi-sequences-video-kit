@@ -297,6 +297,90 @@ describe('create', () => {
   });
 });
 
+describe('generateSlug', () => {
+  it('derives a free slug from the title', async () => {
+    const { service } = setup();
+
+    expect(await service.generateSlug({ title: 'About Us — v2!' })).toEqual({
+      slug: 'about-us-v2',
+    });
+    await service.create(create(), USER);
+    await service.create(create(), USER);
+    expect(await service.generateSlug({ title: 'About Us — v2!' })).toEqual({
+      slug: 'about-us-v2-3',
+    });
+  });
+
+  it('creates nothing', async () => {
+    const { service, tables, media } = setup();
+
+    await service.generateSlug({ title: 'About' });
+
+    expect(tables.assets).toEqual([]);
+    expect(media.folder.create).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, null, '', 5, ['a'], { $ne: '' }])(
+    'rejects the title %j with 400',
+    async (title) => {
+      const { service } = setup();
+
+      await expect(service.generateSlug({ title })).rejects.toMatchObject({ status: 400 });
+    }
+  );
+});
+
+describe('checkSlug', () => {
+  it('answers that a free slug is available, without a suggestion', async () => {
+    const { service } = setup();
+
+    expect(await service.checkSlug({ slug: 'hero' })).toEqual({
+      isAvailable: true,
+      suggestion: null,
+    });
+  });
+
+  it('suggests the first free numbered slug for a taken one', async () => {
+    const { service } = setup();
+    await service.create(create({ slug: 'hero' }), USER);
+
+    expect(await service.checkSlug({ slug: 'hero' })).toEqual({
+      isAvailable: false,
+      suggestion: 'hero-2',
+    });
+    await service.create(create({ slug: 'hero-2' }), USER);
+    expect(await service.checkSlug({ slug: 'hero' })).toEqual({
+      isAvailable: false,
+      suggestion: 'hero-3',
+    });
+  });
+
+  it('suggests a slug that is itself valid for a taken slug of 64 characters', async () => {
+    const { service } = setup();
+    const slug = 'x'.repeat(64);
+    await service.create(create({ slug }), USER);
+
+    const { isAvailable, suggestion } = await service.checkSlug({ slug });
+
+    expect(isAvailable).toBe(false);
+    expect(suggestion).toBe(`${'x'.repeat(62)}-2`);
+  });
+
+  it.each([undefined, null, '', 5, 'Not a slug', '-a', 'x'.repeat(65), { $ne: '' }])(
+    'rejects the slug %j with 400 and the slug rule',
+    async (slug) => {
+      const { service } = setup();
+
+      await expect(service.checkSlug({ slug })).rejects.toMatchObject({
+        status: 400,
+        message:
+          'slug must be lowercase letters, digits and dashes, start with a letter or digit ' +
+          'and have at most 64 characters',
+      });
+    }
+  );
+});
+
 const INVALID_JOB_INPUT: [string, string, Record<string, unknown>][] = [
   ['overrides.crf', 'crf that is no object', { overrides: { crf: 20 } }],
   ['overrides.crf', 'crf that is an array', { overrides: { crf: [20] } }],

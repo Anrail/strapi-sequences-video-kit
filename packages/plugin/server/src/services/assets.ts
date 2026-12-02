@@ -127,6 +127,11 @@ const checkKind = (kind: unknown): Kind => {
   return kind;
 };
 
+const SLUG_RULE =
+  'slug must be lowercase letters, digits and dashes, start with a letter or digit ' +
+  'and have at most 64 characters';
+const MAX_SLUG_LENGTH = 64;
+
 const checkTitle = (title: unknown): string => {
   if (typeof title !== 'string' || !title || title.length > MAX_TITLE_LENGTH) {
     throw badRequest(`title must be a string of 1 to ${MAX_TITLE_LENGTH} characters`);
@@ -691,6 +696,27 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       });
     },
 
+    /** A free slug for a title, as `create` would derive it; nothing is reserved. */
+    async generateSlug(input: { title?: unknown }) {
+      const { title } = input;
+      if (typeof title !== 'string' || !title) {
+        throw badRequest('title must be a non-empty string');
+      }
+      return { slug: await uniqueSlug(slugify(title), slugExists) };
+    },
+
+    /** Whether a slug is free and, when it is taken, the first free numbered one. */
+    async checkSlug(input: { slug?: unknown }) {
+      const { slug } = input;
+      if (!isValidSlug(slug)) throw badRequest(SLUG_RULE);
+      if (!(await slugExists(slug))) return { isAvailable: true, suggestion: null };
+      // The number takes the place of the last characters of a slug that has no room for it.
+      const numbered = (n: number) => `${slug.slice(0, MAX_SLUG_LENGTH - `-${n}`.length)}-${n}`;
+      let n = 2;
+      while (await slugExists(numbered(n))) n += 1;
+      return { isAvailable: false, suggestion: numbered(n) };
+    },
+
     async create(input: CreateInput, user?: { id: number }) {
       const kind = checkKind(input.kind);
       const title = checkTitle(input.title);
@@ -699,12 +725,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         input.presetIds === undefined ? undefined : checkPresetIds(input.presetIds, current);
       const overrides = checkOverrides(input.overrides, { settings: current, kind, presetIds });
       if (input.slug !== undefined) {
-        if (!isValidSlug(input.slug)) {
-          throw badRequest(
-            'slug must be lowercase letters, digits and dashes, start with a letter or digit ' +
-              'and have at most 64 characters'
-          );
-        }
+        if (!isValidSlug(input.slug)) throw badRequest(SLUG_RULE);
         if (await slugExists(input.slug)) throw conflict(`the slug ${input.slug} is already used`);
       }
       // Before anything is created, so that a bad source leaves nothing behind.
