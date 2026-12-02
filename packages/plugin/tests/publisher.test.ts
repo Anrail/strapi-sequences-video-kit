@@ -314,6 +314,8 @@ describe('publisher', () => {
       rev: 3,
       signature: signatureOf(OUTPUTS[0], { fps: 30 }),
       output: OUTPUTS[0],
+      // The frames follow the common frame rate: it is recorded to explain a later change.
+      fps: 30,
       folderId: expect.any(Number),
       entryFileId: ids[2],
       fileIds: ids,

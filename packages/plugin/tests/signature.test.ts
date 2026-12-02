@@ -60,6 +60,23 @@ describe('signatureOf', () => {
     expect(signatureOf(output, {}, RECIPE_VERSION + 1)).not.toBe(signatureOf(output, {}));
   });
 
+  it('leaves the frame rate out for outputs that do not use it (poster, hls)', () => {
+    const poster: Output = { id: 'poster', type: 'poster', time: 0 };
+    const hls: Output = {
+      id: 'hls',
+      type: 'hls',
+      ladder: [{ height: 480, crf: 26, maxrateKbps: 1200 }],
+      small: 480,
+      audio: false,
+      maxFps: 30,
+    };
+
+    expect(signatureOf(poster, { fps: 30 })).toBe(signatureOf(poster, { fps: 25 }));
+    expect(signatureOf(poster, { fps: 30 })).toBe(signatureOf(poster, {}));
+    expect(signatureOf(hls, { fps: 30 })).toBe(signatureOf(hls, { fps: 24 }));
+    expect(signatureOf(output, { fps: 30 })).not.toBe(signatureOf(output, { fps: 25 }));
+  });
+
   it('changes only for the output whose crf is overridden', () => {
     const before = signatures(asset);
     const after = signatures({ ...asset, overrides: { crf: { '1920-h265': 30 } } });
@@ -163,12 +180,34 @@ describe('diffVariants', () => {
     ]);
   });
 
-  it('reports an unknown change when the output is the same but the signature is not', () => {
-    // The frame rate and the recipe version are part of the signature, not of the output.
-    const diff = diffVariants(
-      { ...asset, common: { fps: 25 }, variants: recorded(asset) },
-      DEFAULT_SETTINGS
+  it('reports a frame-rate change on the outputs that use it and leaves the poster fresh', () => {
+    // The frame rate is part of the signature of `af` and `mp4` outputs, not of their output.
+    const variants = recorded(asset).map((variant) => ({ ...variant, fps: 30 }));
+    const diff = diffVariants({ ...asset, common: { fps: 25 }, variants }, DEFAULT_SETTINGS);
+    const usesFps = desiredOutputs(asset, DEFAULT_SETTINGS).filter(
+      ({ type }) => type === 'af' || type === 'mp4'
     );
+
+    expect(usesFps.length).toBeGreaterThan(1);
+    expect(diff.stale).toEqual(usesFps.map(({ id }) => ({ id, changed: ['fps'] })));
+  });
+
+  it('reads the frame rate of an older variant from its meta', () => {
+    const variants = recorded(asset).map((variant) => ({ ...variant, meta: { fps: 30 } }));
+    const diff = diffVariants({ ...asset, common: { fps: 25 }, variants }, DEFAULT_SETTINGS);
+
+    expect(diff.stale.length).toBeGreaterThan(0);
+    expect(diff.stale.every(({ changed }) => changed.join() === 'fps')).toBe(true);
+  });
+
+  it('reports an unknown change when only the recipe version differs', () => {
+    const variants = desiredOutputs(asset, DEFAULT_SETTINGS).map((output) => ({
+      outputId: output.id,
+      signature: signatureOf(output, asset.common, RECIPE_VERSION - 1),
+      output: structuredClone(output),
+      fps: 30,
+    }));
+    const diff = diffVariants({ ...asset, variants }, DEFAULT_SETTINGS);
 
     expect(diff.stale.map(({ changed }) => changed)).toEqual(
       desiredOutputs(asset, DEFAULT_SETTINGS).map(() => ['unknown'])

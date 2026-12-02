@@ -18,6 +18,10 @@ export interface Variant {
   retiredAt?: string | null;
   /** Set when the master was replaced after this variant was encoded (D22). */
   staleReason?: 'master' | null;
+  /** The common frame rate it was encoded at: `af` and `mp4` outputs, recorded from 4.2 on. */
+  fps?: number | null;
+  /** What the processor reported; older `af` variants carry their frame rate only here. */
+  meta?: { fps?: number } | null;
 }
 
 /** The fields of an asset row that decide what to encode. */

@@ -211,9 +211,12 @@ describe('the signature of an hls output', () => {
     ['a rung CRF', { overrides: { ladder: [{ height: 480, crf: 20 }] } }],
     ['audio', { overrides: { audio: true } }],
     ['maxFps', { overrides: { maxFps: 24 } }],
-    ['the frame rate', { common: { fps: 24 } }],
   ])('follows %s', (_name, patch) => {
     expect(sign({ ...base, ...patch })).not.toBe(sign(base));
+  });
+
+  it('ignores the common frame rate: the rungs are encoded at min(master, maxFps)', () => {
+    expect(sign({ ...base, common: { fps: 24 } })).toBe(sign(base));
   });
 
   it('ignores mode and the order of the chosen rungs', () => {

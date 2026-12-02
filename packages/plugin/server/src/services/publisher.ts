@@ -17,7 +17,7 @@ import { getConfig } from '../config';
 import { ASSET_UID, PLUGIN_ID } from '../constants';
 import { mimeFor } from '../core/mime';
 import { rewriteAfManifest, rewritePlaylist, storedName } from '../core/rewrite';
-import { signatureOf } from '../core/signature';
+import { signatureOf, usesFrameRate } from '../core/signature';
 import type { Asset, Variant } from '../core/spec';
 import { conflict, notFound } from '../errors';
 
@@ -195,7 +195,12 @@ const publisher = ({ strapi }: { strapi: Core.Strapi }) => {
   ): Promise<number[]> => {
     // Read again: the uploads take long and the asset may have changed meanwhile.
     const asset = await findAsset(assetId);
-    const variant = { ...encoded, signature: signatureOf(output, asset.common), output };
+    const variant = {
+      ...encoded,
+      signature: signatureOf(output, asset.common),
+      output,
+      fps: usesFrameRate(output) ? (asset.common?.fps ?? null) : null,
+    };
     const field =
       output.type === 'poster' || output.type === 'mp4' ? FILE_FIELDS[output.type] : null;
     const earlier = asset.variants ?? [];
