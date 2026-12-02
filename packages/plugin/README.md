@@ -57,6 +57,18 @@ The poster is a WebP, 1920 px wide at most (`posterUrl`), with a 854 px one (`po
 sequence, or a stream that has no published ladder yet. The route needs the action `stream.findOne`
 (Settings > Users & Permissions > Roles > Public, or a token).
 
+Playing it on the front:
+- Native HLS where the browser has it (Safari, `video.canPlayType('application/vnd.apple.mpegurl')`),
+  else `hls.js/light` (about 119 kB gzip; byte-range fMP4 HLS needs nothing of the full build),
+  imported only when the video nears the viewport.
+- `new Hls({ autoStartLoad: false, capLevelToPlayerSize: true })`, then `startLoad()` when it
+  should play: hls.js ignores `preload="none"`.
+- Background mode (`muted loop playsinline autoplay`, no controls): `maxBufferLength: 4,
+  maxMaxBufferLength: 6`, so a looped video does not download ahead. Player mode: controls,
+  `preload="none"`, `startLoad()` on the first `play`.
+- Below 768 px of viewport use `hlsUrlSmall` and `posterUrlSmall` (a `<picture>` `<source
+  media="(max-width: 767px)">` picks the poster before any script runs).
+
 Per-asset settings of a stream (`overrides`, all optional, absent = the default of the plugin's
 Settings):
 
