@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Typography } from '@strapi/design-system';
+import { Button, Flex, Typography } from '@strapi/design-system';
 import { Upload } from '@strapi/icons';
 import { useIntl } from 'react-intl';
 
@@ -40,8 +40,10 @@ export const ReplaceMaster = ({ assetId, title, disabled, onChanged }: Props) =>
       </Button>
       {open && (
         <UploadModal title={t('replace.title', { title })} uploading={uploading} onClose={close}>
-          <Typography>{t('replace.note')}</Typography>
-          <UploadField assetId={assetId} onBusyChange={setUploading} onDone={close} />
+          <Flex direction="column" alignItems="stretch" gap={4}>
+            <Typography>{t('replace.note')}</Typography>
+            <UploadField assetId={assetId} onBusyChange={setUploading} onDone={close} />
+          </Flex>
         </UploadModal>
       )}
     </>

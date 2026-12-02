@@ -7,6 +7,7 @@ import { useIntl } from 'react-intl';
 import { PLUGIN_ID } from '../pluginId';
 import { DATE_TIME, formatBytes } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
+import { ChosenFile, PickZone } from './VideoDropzone';
 
 const FILES_URL = '/upload/files';
 const PAGE_SIZE = 20;
@@ -131,13 +132,24 @@ export const MediaPicker = (props: MediaPickerProps) => {
   if (!Library) return <FileList {...props} />;
 
   return (
-    <Flex gap={2}>
-      <Button variant="secondary" disabled={disabled} onClick={() => setOpen(true)}>
-        {formatMessage({ id: getTranslation('create.libraryOpen') })}
-      </Button>
-      <Typography variant="pi">
-        {picked?.name ?? formatMessage({ id: getTranslation('create.libraryNone') })}
-      </Typography>
+    <>
+      {picked ? (
+        <ChosenFile
+          name={picked.name}
+          // Kilobytes, as the upload plugin stores it.
+          bytes={picked.size === undefined ? undefined : Math.round(picked.size * 1000)}
+          changeLabel={formatMessage({ id: getTranslation('dropzone.change') })}
+          disabled={disabled}
+          onChange={() => setOpen(true)}
+        />
+      ) : (
+        <PickZone
+          label={formatMessage({ id: getTranslation('create.libraryNone') })}
+          buttonLabel={formatMessage({ id: getTranslation('create.libraryOpen') })}
+          disabled={disabled}
+          onPick={() => setOpen(true)}
+        />
+      )}
       {open && (
         <Library
           allowedTypes={['videos']}
@@ -149,6 +161,6 @@ export const MediaPicker = (props: MediaPickerProps) => {
           }}
         />
       )}
-    </Flex>
+    </>
   );
 };

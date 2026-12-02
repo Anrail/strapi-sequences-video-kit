@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ChangeEvent } from 'react';
 import { Button, Field, Flex, ProgressBar, Typography } from '@strapi/design-system';
 import { useFetchClient } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
@@ -16,6 +15,7 @@ import type {
 import { readToken } from '../upload/token';
 import { formatBytes } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
+import { VideoDropzone } from './VideoDropzone';
 
 const INPUT_ID = 'svk-upload-file';
 
@@ -117,9 +117,7 @@ export const UploadField = ({ assetId, file: initial, onBusyChange, onDone }: Pr
     // Only the mount starts an upload by itself.
   }, []);
 
-  const choose = (event: ChangeEvent<HTMLInputElement>) => {
-    const chosen = event.target.files?.[0];
-    if (!chosen) return;
+  const choose = (chosen: File) => {
     setFile(chosen);
     setProgress(null);
     void start(chosen);
@@ -132,7 +130,7 @@ export const UploadField = ({ assetId, file: initial, onBusyChange, onDone }: Pr
       {!initial && (
         <Field.Root id={INPUT_ID} name="master" hint={t('upload.hint')}>
           <Field.Label>{t('upload.file')}</Field.Label>
-          <input id={INPUT_ID} type="file" accept="video/*" disabled={running} onChange={choose} />
+          <VideoDropzone id={INPUT_ID} file={null} disabled={running} onChoose={choose} />
           <Field.Hint />
         </Field.Root>
       )}

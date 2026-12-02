@@ -7,6 +7,7 @@ import {
   Field,
   Flex,
   Modal,
+  Tabs,
   TextButton,
   TextInput,
   Typography,
@@ -41,6 +42,7 @@ import { EncodingSettingsFields } from './EncodingSettingsFields';
 import { MediaPicker } from './MediaPicker';
 import type { PickedFile } from './MediaPicker';
 import { UploadField } from './UploadField';
+import { VideoDropzone } from './VideoDropzone';
 
 const FILE_ID = 'svk-create-master';
 /** How long the title and the slug rest before the server is asked about them. */
@@ -369,42 +371,33 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
         </Field.Root>
         {assetId === null && (
           <Flex direction="column" alignItems="stretch" gap={2}>
-            <Flex gap={4} role="radiogroup" aria-label={t('create.source')}>
-              <label>
-                <input
-                  type="radio"
-                  name="svk-source"
-                  checked={!fromLibrary}
-                  disabled={creating}
-                  onChange={() => setFromLibrary(false)}
-                />{' '}
-                {t('create.sourceUpload')}
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  name="svk-source"
-                  checked={fromLibrary}
-                  disabled={creating}
-                  onChange={() => setFromLibrary(true)}
-                />{' '}
-                {t('create.sourceLibrary')}
-              </label>
-            </Flex>
-            {fromLibrary ? (
-              <MediaPicker picked={picked} disabled={creating} onPick={setPicked} />
-            ) : (
-              <Field.Root id={FILE_ID} name="master" required>
-                <Field.Label>{t('upload.file')}</Field.Label>
-                <input
-                  id={FILE_ID}
-                  type="file"
-                  accept="video/*"
-                  disabled={creating}
-                  onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-                />
-              </Field.Root>
-            )}
+            <Field.Root id={FILE_ID} name="master" required>
+              <Field.Label>{t('create.source')}</Field.Label>
+            </Field.Root>
+            <Tabs.Root
+              variant="simple"
+              value={fromLibrary ? 'library' : 'computer'}
+              onValueChange={(value: string) => setFromLibrary(value === 'library')}
+            >
+              <Tabs.List aria-label={t('create.source')}>
+                <Tabs.Trigger value="computer" disabled={creating}>
+                  {t('create.sourceUpload')}
+                </Tabs.Trigger>
+                <Tabs.Trigger value="library" disabled={creating}>
+                  {t('create.sourceLibrary')}
+                </Tabs.Trigger>
+              </Tabs.List>
+              <Tabs.Content value="computer">
+                <Flex direction="column" alignItems="stretch" paddingTop={4}>
+                  <VideoDropzone id={FILE_ID} file={file} disabled={creating} onChoose={setFile} />
+                </Flex>
+              </Tabs.Content>
+              <Tabs.Content value="library">
+                <Flex direction="column" alignItems="stretch" paddingTop={4}>
+                  <MediaPicker picked={picked} disabled={creating} onPick={setPicked} />
+                </Flex>
+              </Tabs.Content>
+            </Tabs.Root>
           </Flex>
         )}
         {assetId === null && (
