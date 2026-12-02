@@ -131,20 +131,13 @@ describe('toValues', () => {
     expect(toValues(form, presets()).overrides).toEqual({ fallback: { enabled: false } });
   });
 
-  it('keeps what the form does not edit', () => {
-    const saved = { presetIds: null, overrides: { audio: true, mode: 'x', posterTime: 2 } };
-
-    expect(toValues(toForm(saved, presets()), presets())).toEqual(saved);
-  });
-
-  it('sends only the poster time of a stream', () => {
+  it('sends only the poster time of the sequence fields of a stream', () => {
     const form = formWith((f) => {
       f.fps = '24';
       f.posterTime = '3';
-      f.untouched = { audio: true };
     });
 
-    expect(toValues(form, presets(), 'stream').overrides).toEqual({ audio: true, posterTime: 3 });
+    expect(toValues(form, presets(), 'stream').overrides).toEqual({ posterTime: 3 });
   });
 
   it('gives the server the outputs the form shows', () => {

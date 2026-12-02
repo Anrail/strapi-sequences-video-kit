@@ -27,23 +27,24 @@ export const EncodingSettings = ({ asset, canManage, onSaved }: Props) => {
 
   const { kind, defaults, probe } = asset;
   const { presets } = defaults;
+  const { ladder } = defaults.stream;
+  const formOf = (saved: Parameters<typeof toForm>[0]) => toForm(saved, presets, ladder);
   /** What the server holds; a poll that brings the same leaves the form alone. */
   const stored = JSON.stringify([asset.presetIds, asset.overrides, defaults]);
-  const [form, setForm] = useState<EncodingForm>(() => toForm(asset, presets));
+  const [form, setForm] = useState<EncodingForm>(() => formOf(asset));
   const [saving, setSaving] = useState(false);
   /** Why the server rejected the last save. */
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setForm(toForm(asset, presets));
+    setForm(formOf(asset));
     setError(null);
     // `stored` stands for the three values it is made of.
   }, [stored]);
 
   const errors = validateEncoding(form, presets, kind);
   const values = toValues(form, presets, kind);
-  const dirty =
-    JSON.stringify(values) !== JSON.stringify(toValues(toForm(asset, presets), presets, kind));
+  const dirty = JSON.stringify(values) !== JSON.stringify(toValues(formOf(asset), presets, kind));
   const empty = JSON.stringify(values) === JSON.stringify({ presetIds: null, overrides: {} });
   const outdated = asset.diff.missing.length + asset.diff.stale.length;
 
@@ -54,7 +55,7 @@ export const EncodingSettings = ({ asset, canManage, onSaved }: Props) => {
 
   /** Every field back to its default; a locked frame rate stays, since it cannot change. */
   const reset = () => {
-    const cleared = toForm({ presetIds: null, overrides: form.untouched }, presets);
+    const cleared = formOf({ presetIds: null, overrides: null });
     change(asset.fpsLocked ? { ...cleared, fps: form.fps } : cleared);
   };
 
@@ -83,7 +84,8 @@ export const EncodingSettings = ({ asset, canManage, onSaved }: Props) => {
   const decimal = (value: number) => formatNumber(value, { maximumFractionDigits: 2 });
   const count = asset.fpsLocked
     ? asset.fps !== null && asset.frames !== null && { fps: asset.fps, frames: asset.frames }
-    : probe && frameCount(probe, form.fps, defaults.fps);
+    : // A stream has no frame count: HLS plays by time.
+      kind === 'sequence' && probe && frameCount(probe, form.fps, defaults.fps);
   const frames =
     probe && count
       ? t(

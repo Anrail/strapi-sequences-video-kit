@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   Button,
-  EmptyStateLayout,
   Flex,
   IconButton,
   SingleSelect,
@@ -9,17 +8,18 @@ import {
   Tabs,
 } from '@strapi/design-system';
 import { GridFour, List, Plus } from '@strapi/icons';
-import { EmptyDocuments } from '@strapi/icons/symbols';
 import { Layouts, Page, useRBAC } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
 
 import { ACTION_MANAGE } from '../api';
+import type { AssetKind } from '../api';
 import { FILTERS, Gallery } from '../components/Gallery';
 import type { Filter, View } from '../components/Gallery';
 import { getTranslation } from '../utils/getTranslation';
 
 const PERMISSIONS = [{ action: ACTION_MANAGE, subject: null }];
 const TABS = ['sequences', 'streaming'] as const;
+const KINDS: Record<Tab, AssetKind> = { sequences: 'sequence', streaming: 'stream' };
 /** Where the browser keeps the chosen view. */
 const VIEW_KEY = 'sequences-video-kit.view';
 
@@ -47,7 +47,6 @@ const HomePage = () => {
   const [adding, setAdding] = useState(false);
   /** The assets the gallery shows; null until it has read them. */
   const [count, setCount] = useState<number | null>(null);
-  const sequences = tab === 'sequences';
 
   const changeView = (next: View) => {
     setView(next);
@@ -58,11 +57,7 @@ const HomePage = () => {
     }
   };
 
-  const subtitle = sequences
-    ? count === null
-      ? undefined
-      : t('gallery.count', { count })
-    : t('home.streaming.title');
+  const subtitle = count === null ? undefined : t('gallery.count', { count });
 
   return (
     <>
@@ -72,7 +67,6 @@ const HomePage = () => {
           title={t('plugin.name')}
           subtitle={subtitle}
           primaryAction={
-            sequences &&
             canManage && (
               <Button startIcon={<Plus />} onClick={() => setAdding(true)}>
                 {t('gallery.add')}
@@ -96,61 +90,55 @@ const HomePage = () => {
               </Tabs.List>
             }
             endActions={
-              sequences && (
-                <>
-                  <SingleSelect
-                    size="S"
-                    aria-label={t('gallery.filter')}
-                    value={filter}
-                    onChange={(value: string | number) => setFilter(value as Filter)}
+              <>
+                <SingleSelect
+                  size="S"
+                  aria-label={t('gallery.filter')}
+                  value={filter}
+                  onChange={(value: string | number) => setFilter(value as Filter)}
+                >
+                  {FILTERS.map((value) => (
+                    <SingleSelectOption key={value} value={value}>
+                      {t(`filter.${value}`)}
+                    </SingleSelectOption>
+                  ))}
+                </SingleSelect>
+                <Flex role="group" aria-label={t('gallery.view')} gap={1}>
+                  <IconButton
+                    label={t('gallery.view.grid')}
+                    variant={view === 'grid' ? 'secondary' : 'tertiary'}
+                    aria-pressed={view === 'grid'}
+                    onClick={() => changeView('grid')}
                   >
-                    {FILTERS.map((value) => (
-                      <SingleSelectOption key={value} value={value}>
-                        {t(`filter.${value}`)}
-                      </SingleSelectOption>
-                    ))}
-                  </SingleSelect>
-                  <Flex role="group" aria-label={t('gallery.view')} gap={1}>
-                    <IconButton
-                      label={t('gallery.view.grid')}
-                      variant={view === 'grid' ? 'secondary' : 'tertiary'}
-                      aria-pressed={view === 'grid'}
-                      onClick={() => changeView('grid')}
-                    >
-                      <GridFour />
-                    </IconButton>
-                    <IconButton
-                      label={t('gallery.view.list')}
-                      variant={view === 'list' ? 'secondary' : 'tertiary'}
-                      aria-pressed={view === 'list'}
-                      onClick={() => changeView('list')}
-                    >
-                      <List />
-                    </IconButton>
-                  </Flex>
-                </>
-              )
+                    <GridFour />
+                  </IconButton>
+                  <IconButton
+                    label={t('gallery.view.list')}
+                    variant={view === 'list' ? 'secondary' : 'tertiary'}
+                    aria-pressed={view === 'list'}
+                    onClick={() => changeView('list')}
+                  >
+                    <List />
+                  </IconButton>
+                </Flex>
+              </>
             }
           />
           <Layouts.Content>
-            <Tabs.Content value="sequences">
-              <Gallery
-                kind="sequence"
-                filter={filter}
-                view={view}
-                canManage={canManage}
-                adding={adding}
-                onAdd={() => setAdding(true)}
-                onAddEnd={() => setAdding(false)}
-                onCount={setCount}
-              />
-            </Tabs.Content>
-            <Tabs.Content value="streaming">
-              <EmptyStateLayout
-                icon={<EmptyDocuments width="16rem" />}
-                content={`${t('home.streaming.title')}. ${t('home.streaming.later')}.`}
-              />
-            </Tabs.Content>
+            {TABS.map((value) => (
+              <Tabs.Content key={value} value={value}>
+                <Gallery
+                  kind={KINDS[value]}
+                  filter={filter}
+                  view={view}
+                  canManage={canManage}
+                  adding={adding}
+                  onAdd={() => setAdding(true)}
+                  onAddEnd={() => setAdding(false)}
+                  onCount={setCount}
+                />
+              </Tabs.Content>
+            ))}
           </Layouts.Content>
         </Tabs.Root>
       </Layouts.Root>

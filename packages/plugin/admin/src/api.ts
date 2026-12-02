@@ -76,6 +76,8 @@ export interface AssetRow {
   missingCount: number;
   obsoleteCount: number;
   job: ActiveJob | null;
+  /** A stream: the heights of its live `hls` variant and whether it keeps the sound. */
+  stream: { rungs: number[]; audio: boolean } | null;
 }
 
 /** The per-asset encoding settings (spec 3.2); a missing key takes the default. */
@@ -91,8 +93,19 @@ export interface AssetOverrides {
   gop?: Record<string, number>;
   chunkBytes?: number;
   fallback?: { enabled?: boolean; maxWidth?: number };
+  /** Stream only: the rungs the asset uses, by height of the settings ladder. */
+  ladder?: { height: number; crf?: number }[];
+  /** Stream only: integer 1 to 60. */
+  maxFps?: number;
   audio?: boolean;
   mode?: string;
+}
+
+/** One rung of the stream ladder (spec 3.2). */
+export interface LadderRung {
+  height: number;
+  crf: number;
+  maxrateKbps: number;
 }
 
 /** The defaults the per-asset form shows as placeholders. */
@@ -101,6 +114,7 @@ export interface EncodingDefaults {
   chunkBytes: number;
   fallback: { maxWidth: number; crf: number };
   presets: SequencePreset[];
+  stream: { ladder: LadderRung[]; smallHeight: number; maxFps: number };
 }
 
 /** The body of `POST /assets`. */
@@ -137,6 +151,10 @@ export interface Variant {
   folderId?: number | null;
   entryFileId?: number | null;
   entryUrl: string | null;
+  /** Of an `hls` variant: `master-small.m3u8`. */
+  smallEntryUrl?: string | null;
+  /** What the variant was encoded from. */
+  output?: { audio?: boolean } | null;
   fileIds?: number[];
   meta?: Record<string, unknown> | null;
   bytes?: number;
@@ -295,7 +313,7 @@ export interface Settings {
   /** The frame rate a sequence is re-timed to when its master is faster. */
   sequenceFps: number;
   fallback: { maxWidth: number; crf: number };
-  streamLadder: { height: number; crf: number; maxrateKbps: number }[];
+  streamLadder: LadderRung[];
   streamSmallHeight: number;
   streamMaxFps: number;
   snippets: { sequence: string; stream: string };

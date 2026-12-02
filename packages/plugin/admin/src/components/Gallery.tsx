@@ -124,7 +124,9 @@ export const Gallery = ({
           <EmptyStateLayout
             icon={<EmptyDocuments width="16rem" />}
             content={
-              canManage ? `${t('gallery.empty')}. ${t('gallery.emptyHint')}` : t('gallery.empty')
+              canManage
+                ? `${t('gallery.empty')}. ${t(`gallery.emptyHint.${kind}`)}`
+                : t('gallery.empty')
             }
             action={
               canManage && (
@@ -141,7 +143,13 @@ export const Gallery = ({
           />
         ))}
       {rows && rows.length > 0 && view === 'list' && (
-        <AssetTable assets={rows} canManage={canManage} onResume={setResuming} onChanged={reload} />
+        <AssetTable
+          kind={kind}
+          assets={rows}
+          canManage={canManage}
+          onResume={setResuming}
+          onChanged={reload}
+        />
       )}
       {rows && rows.length > 0 && view === 'grid' && (
         <Box
@@ -161,7 +169,7 @@ export const Gallery = ({
                 gap: '0.8rem',
               }}
             >
-              <AssetCard asset={asset} />
+              <AssetCard asset={asset} stream={asset.stream ?? undefined} />
               {/* Below the card, which is a link. */}
               {canManage && asset.status === 'uploading' && (
                 <Button variant="secondary" onClick={() => setResuming(asset)}>

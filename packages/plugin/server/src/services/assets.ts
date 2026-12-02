@@ -1,7 +1,7 @@
 import { promises } from 'node:fs';
 import { join } from 'node:path';
 import type { Core } from '@strapi/strapi';
-import type { JobSpec, Output, Probe } from 'sequences-video-kit-processor/protocol';
+import type { JobSpec, Output, OutputMeta, Probe } from 'sequences-video-kit-processor/protocol';
 
 import { getConfig } from '../config';
 import {
@@ -66,8 +66,11 @@ export interface ListInput {
 interface VariantRow extends Variant {
   folderId?: number | null;
   entryFileId?: number | null;
+  /** Of an `hls` variant: `master-small.m3u8`. */
+  smallEntryFileId?: number | null;
   fileIds?: number[];
   bytes?: number;
+  meta?: OutputMeta;
 }
 
 interface AssetRow extends Asset {
@@ -869,7 +872,13 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       const results = found.map((asset) => {
         const live = liveVariants(asset);
         const duration = asset.probe?.duration;
-        const fps = asset.common?.fps;
+        // A stream is never locked: its stored rate may already differ from what is live.
+        const hls =
+          asset.kind === 'stream' ? live.filter((v) => v.outputId === 'hls').at(-1) : undefined;
+        const hlsFps = hls?.meta?.fps;
+        const fps = typeof hlsFps === 'number' ? hlsFps : asset.common?.fps;
+        const rungs = hls?.meta?.rungs;
+        const encoded = hls?.output?.type === 'hls' ? hls.output.audio : undefined;
         const job = active.find((item) => item.assetId === asset.id);
         const { diff, outdated } = diffOf(asset, current);
         return {
@@ -893,6 +902,14 @@ const assets = ({ strapi, execFile }: Dependencies) => {
           missingCount: diff.missing.length,
           obsoleteCount: diff.obsolete.length,
           job: job ? { id: job.id, status: job.status, progress: job.progress ?? null } : null,
+          stream:
+            asset.kind === 'stream'
+              ? {
+                  rungs: Array.isArray(rungs) ? rungs : [],
+                  // As encoded; before that, as it would be.
+                  audio: encoded ?? asset.overrides?.audio ?? false,
+                }
+              : null,
         };
       });
 
@@ -914,13 +931,17 @@ const assets = ({ strapi, execFile }: Dependencies) => {
           asset.posterFileId,
           asset.fallbackFileId,
           asset.sourceFileId,
-          ...variants.map((variant) => variant.entryFileId),
+          ...variants.flatMap((variant) => [variant.entryFileId, variant.smallEntryFileId]),
         ]),
         masterFile(asset) as Promise<FileRow | null>,
       ]);
       const withUrls = variants.map((variant) => ({
         ...variant,
         entryUrl: urlOf(variant.entryFileId),
+        // Only an `hls` variant has a small master.
+        ...(variant.smallEntryFileId != null && {
+          smallEntryUrl: urlOf(variant.smallEntryFileId),
+        }),
       }));
       const sourceUrl = urlOf(asset.sourceFileId);
 

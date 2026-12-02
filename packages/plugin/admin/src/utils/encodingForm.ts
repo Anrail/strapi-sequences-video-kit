@@ -1,4 +1,4 @@
-import type { AssetKind, AssetOverrides, SequencePreset } from '../api';
+import type { AssetKind, AssetOverrides, LadderRung, SequencePreset } from '../api';
 
 export const CODECS = ['h264', 'h265'] as const;
 
@@ -12,6 +12,21 @@ export interface PresetChoice {
   gop: string;
 }
 
+/** Whether a stream uses one rung of the ladder; an empty CRF is the rung's own. */
+export interface RungChoice {
+  on: boolean;
+  crf: string;
+}
+
+/** The settings only a stream has. */
+export interface StreamForm {
+  mode: 'background' | 'player';
+  audio: boolean;
+  maxFps: string;
+  /** By height, for every rung of the defaults. */
+  rungs: Record<string, RungChoice>;
+}
+
 /** The per-asset settings as typed: numbers are text, so that a field can be empty (the default). */
 export interface EncodingForm {
   fps: string;
@@ -22,8 +37,7 @@ export interface EncodingForm {
   chunkKiB: string;
   posterTime: string;
   fallback: { enabled: boolean; maxWidth: string; crf: string };
-  /** What the form does not edit, saved as it was loaded. */
-  untouched: Pick<AssetOverrides, 'audio' | 'mode'>;
+  stream: StreamForm;
 }
 
 /** What `POST /assets` and `PUT /assets/:id` take. */
@@ -32,9 +46,13 @@ export interface EncodingValues {
   overrides: AssetOverrides;
 }
 
-export type EncodingError = 'fps' | 'crf' | 'gop' | 'chunk' | 'posterTime' | 'width' | 'noOutput';
+export type EncodingError =
+  'fps' | 'crf' | 'gop' | 'chunk' | 'posterTime' | 'width' | 'noOutput' | 'noRung';
 
-/** The errors of a form, by field: `fps`, `crf.<output id>`, `gop.<preset id>`, `presets`, ... */
+/**
+ * The errors of a form, by field: `fps`, `crf.<output id>`, `gop.<preset id>`, `presets`, and of a
+ * stream `maxFps`, `ladder.<height>`, `ladder`.
+ */
 export type EncodingErrors = Record<string, EncodingError>;
 
 const KIB = 1024;
@@ -54,14 +72,18 @@ const isInt = (value: number, min: number, max = Number.MAX_SAFE_INTEGER): boole
 
 const hasKeys = (value: object): boolean => Object.keys(value).length > 0;
 
-/** The stored settings of an asset as a form; `presets` are those of the defaults. */
+/**
+ * The stored settings of an asset as a form; `presets` and `ladder` are those of the defaults.
+ * A stream without a stored ladder uses every rung.
+ */
 export const toForm = (
   saved: { presetIds?: string[] | null; overrides?: AssetOverrides | null },
-  presets: SequencePreset[]
+  presets: SequencePreset[],
+  ladder: Pick<LadderRung, 'height'>[] = []
 ): EncodingForm => {
   const overrides = saved.overrides ?? {};
   const known = (saved.presetIds ?? []).filter((id) => presets.some((preset) => preset.id === id));
-  const { audio, mode } = overrides;
+  const chosen = (height: number) => overrides.ladder?.find((rung) => rung.height === height);
 
   return {
     fps: text(overrides.fps),
@@ -88,9 +110,16 @@ export const toForm = (
       maxWidth: text(overrides.fallback?.maxWidth),
       crf: text(overrides.crf?.fallback),
     },
-    untouched: {
-      ...(audio !== undefined && { audio }),
-      ...(mode !== undefined && { mode }),
+    stream: {
+      mode: overrides.mode === 'player' ? 'player' : 'background',
+      audio: overrides.audio === true,
+      maxFps: text(overrides.maxFps),
+      rungs: Object.fromEntries(
+        ladder.map(({ height }): [string, RungChoice] => [
+          String(height),
+          { on: !overrides.ladder || Boolean(chosen(height)), crf: text(chosen(height)?.crf) },
+        ])
+      ),
     },
   };
 };
@@ -110,7 +139,7 @@ export const toValues = (
   presets: SequencePreset[],
   kind: AssetKind = 'sequence'
 ): EncodingValues => {
-  const overrides: AssetOverrides = { ...form.untouched };
+  const overrides: AssetOverrides = {};
   const presetIds = form.presetIds && selectedPresets(form, presets).map(({ id }) => id);
 
   if (kind === 'sequence') {
@@ -144,8 +173,25 @@ export const toValues = (
     if (hasKeys(gop)) overrides.gop = gop;
     if (filled(form.chunkKiB)) overrides.chunkBytes = Number(form.chunkKiB) * KIB;
     if (hasKeys(fallback)) overrides.fallback = fallback;
-  } else if (filled(form.posterTime)) {
-    overrides.posterTime = Number(form.posterTime);
+  } else {
+    const { mode, audio, maxFps } = form.stream;
+    const rungs = Object.entries(form.stream.rungs);
+    const used = rungs.filter(([, rung]) => rung.on);
+    // Every rung with its own CRF is what the defaults give: no ladder is sent then.
+    const custom = used.length < rungs.length || used.some(([, rung]) => filled(rung.crf));
+
+    if (mode === 'player') overrides.mode = mode;
+    if (audio) overrides.audio = true;
+    if (filled(maxFps)) overrides.maxFps = Number(maxFps);
+    if (filled(form.posterTime)) overrides.posterTime = Number(form.posterTime);
+    if (custom && used.length > 0) {
+      overrides.ladder = used
+        .map(([height, rung]) => ({
+          height: Number(height),
+          ...(filled(rung.crf) && { crf: Number(rung.crf) }),
+        }))
+        .sort((a, b) => a.height - b.height);
+    }
   }
 
   return { presetIds, overrides };
@@ -166,6 +212,17 @@ export const validateEncoding = (
   }
   for (const [id, value] of Object.entries(overrides.gop ?? {})) {
     if (!isInt(value, 1)) errors[`gop.${id}`] = 'gop';
+  }
+  if (overrides.maxFps !== undefined && !isInt(overrides.maxFps, FPS.min, FPS.max)) {
+    errors.maxFps = 'fps';
+  }
+  for (const { height, crf } of overrides.ladder ?? []) {
+    if (crf !== undefined && !isInt(crf, 0, MAX_CRF)) errors[`ladder.${height}`] = 'crf';
+  }
+  // Without the ladder (no permission to read the settings) the server picks the rungs.
+  const rungs = Object.values(form.stream.rungs);
+  if (kind === 'stream' && rungs.length > 0 && !rungs.some((rung) => rung.on)) {
+    errors.ladder = 'noRung';
   }
   const { chunkBytes, posterTime } = overrides;
   if (chunkBytes !== undefined && !isInt(chunkBytes, CHUNK_BYTES.min, CHUNK_BYTES.max)) {

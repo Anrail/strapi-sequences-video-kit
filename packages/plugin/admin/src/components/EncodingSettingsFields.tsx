@@ -6,6 +6,8 @@ import {
   Field,
   Flex,
   Grid,
+  SingleSelect,
+  SingleSelectOption,
   TextInput,
   Toggle,
   Typography,
@@ -14,12 +16,21 @@ import { useIntl } from 'react-intl';
 
 import type { AssetKind, EncodingDefaults } from '../api';
 import { CODECS, selectedPresets } from '../utils/encodingForm';
-import type { EncodingErrors, EncodingForm, PresetChoice } from '../utils/encodingForm';
+import type {
+  EncodingErrors,
+  EncodingForm,
+  PresetChoice,
+  RungChoice,
+  StreamForm,
+} from '../utils/encodingForm';
 import { getTranslation } from '../utils/getTranslation';
+import { rungLabel } from '../utils/stream';
 import { HintList } from './HintList';
 
 const KIB = 1024;
 const PRESETS_ID = 'svk-encoding-presets';
+const RUNGS_ID = 'svk-encoding-rungs';
+const MODES = ['background', 'player'] as const;
 
 interface NumberFieldProps {
   name: string;
@@ -138,21 +149,6 @@ export const EncodingSettingsFields = ({
     </Grid.Item>
   );
 
-  if (kind === 'stream') return <Grid.Root gap={4}>{posterTime}</Grid.Root>;
-
-  const presets = defaults?.presets ?? [];
-  const selected = selectedPresets(form, presets).map(({ id }) => id);
-  const locked = lockedFps !== undefined && lockedFps !== null;
-
-  const patchPreset = (id: string, patch: Partial<PresetChoice>) =>
-    onChange({ ...form, presets: { ...form.presets, [id]: { ...form.presets[id], ...patch } } });
-
-  const togglePreset = (id: string, on: boolean) =>
-    onChange({
-      ...form,
-      presetIds: on ? [...selected, id] : selected.filter((other) => other !== id),
-    });
-
   /** A text field of a row, with its error below it. */
   const input = (
     field: string,
@@ -183,6 +179,172 @@ export const EncodingSettingsFields = ({
       </Flex>
     );
   };
+
+  if (kind === 'stream') {
+    const { stream } = form;
+    const ladder = defaults?.stream.ladder ?? [];
+    const patch = (change: Partial<StreamForm>) =>
+      onChange({ ...form, stream: { ...stream, ...change } });
+    const patchRung = (height: number, change: Partial<RungChoice>) =>
+      patch({ rungs: { ...stream.rungs, [height]: { ...stream.rungs[height], ...change } } });
+
+    return (
+      <Flex direction="column" alignItems="stretch" gap={6}>
+        <Grid.Root gap={4}>
+          <Grid.Item {...item}>
+            <Field.Root name="mode" hint={t('hint.streamMode')}>
+              <Field.Label>{t('stream.mode')}</Field.Label>
+              <SingleSelect
+                value={stream.mode}
+                disabled={disabled}
+                onChange={(value: string | number) => patch({ mode: value as StreamForm['mode'] })}
+              >
+                {MODES.map((mode) => (
+                  <SingleSelectOption key={mode} value={mode}>
+                    {t(`stream.mode.${mode}`)}
+                  </SingleSelectOption>
+                ))}
+              </SingleSelect>
+              <Field.Hint />
+            </Field.Root>
+          </Grid.Item>
+          <Grid.Item {...item}>
+            <Field.Root name="audio" hint={t('hint.streamAudio')}>
+              <Field.Label>{t('stream.audio')}</Field.Label>
+              <Toggle
+                onLabel={t('encoding.on')}
+                offLabel={t('encoding.off')}
+                checked={stream.audio}
+                disabled={disabled}
+                onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                  patch({ audio: event.target.checked })
+                }
+              />
+              <Field.Hint />
+            </Field.Root>
+          </Grid.Item>
+          {posterTime}
+          <Grid.Item {...item}>
+            <NumberField
+              name="maxFps"
+              label={t('stream.maxFps')}
+              hint={t('hint.streamMaxFps')}
+              value={stream.maxFps}
+              placeholder={placeholder(defaults?.stream.maxFps)}
+              error={message('maxFps')}
+              disabled={disabled}
+              onChange={(maxFps) => patch({ maxFps })}
+            />
+          </Grid.Item>
+        </Grid.Root>
+
+        <Flex
+          direction="column"
+          alignItems="stretch"
+          gap={3}
+          role="group"
+          aria-labelledby={RUNGS_ID}
+        >
+          <Flex direction="column" alignItems="stretch" gap={1}>
+            <Typography id={RUNGS_ID} variant="pi" fontWeight="bold" textColor="neutral800">
+              {t('stream.rungs')}
+            </Typography>
+            <Typography variant="pi" textColor="neutral600">
+              {t('hint.streamRungs')}
+            </Typography>
+          </Flex>
+          {defaults ? (
+            <>
+              <Box overflow="auto">
+                <Box tag="table" width="100%" style={{ borderCollapse: 'collapse' }}>
+                  <thead>
+                    <tr>
+                      {['stream.rung', 'presets.crf', 'stream.maxrate'].map((column) => (
+                        <Box key={column} tag="th" padding={2} style={{ textAlign: 'left' }}>
+                          <Typography variant="sigma" textColor="neutral600">
+                            {t(column)}
+                          </Typography>
+                        </Box>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ladder.map((rung) => {
+                      const choice = stream.rungs[rung.height];
+                      const name = rungLabel(rung.height);
+
+                      return (
+                        <tr key={rung.height}>
+                          <Cell>
+                            <Line>
+                              <Checkbox
+                                checked={choice.on}
+                                disabled={disabled}
+                                onCheckedChange={(checked: boolean | 'indeterminate') =>
+                                  patchRung(rung.height, { on: checked === true })
+                                }
+                              >
+                                {name}
+                              </Checkbox>
+                            </Line>
+                          </Cell>
+                          <Cell>
+                            {input(
+                              `ladder.${rung.height}`,
+                              t('stream.crfField', { rung: name }),
+                              choice.crf,
+                              rung.crf,
+                              !choice.on,
+                              (crf) => patchRung(rung.height, { crf })
+                            )}
+                          </Cell>
+                          <Cell>
+                            <Line>
+                              <Typography textColor="neutral600">
+                                {t('stream.maxrateValue', { kbps: rung.maxrateKbps })}
+                              </Typography>
+                            </Line>
+                          </Cell>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </Box>
+              </Box>
+              {errors.ladder && (
+                <Typography variant="pi" textColor="danger600" role="alert">
+                  {message('ladder')}
+                </Typography>
+              )}
+              <HintList
+                items={[
+                  { name: t('presets.crf'), text: t('hint.streamCrf') },
+                  { name: t('stream.maxrate'), text: t('hint.streamMaxrateAsset') },
+                ]}
+              />
+            </>
+          ) : (
+            <Typography variant="pi" textColor="neutral600">
+              {t('create.rungsUnavailable')}
+            </Typography>
+          )}
+        </Flex>
+      </Flex>
+    );
+  }
+
+  const presets = defaults?.presets ?? [];
+  const selected = selectedPresets(form, presets).map(({ id }) => id);
+  const locked = lockedFps !== undefined && lockedFps !== null;
+
+  const patchPreset = (id: string, patch: Partial<PresetChoice>) =>
+    onChange({ ...form, presets: { ...form.presets, [id]: { ...form.presets[id], ...patch } } });
+
+  const togglePreset = (id: string, on: boolean) =>
+    onChange({
+      ...form,
+      presetIds: on ? [...selected, id] : selected.filter((other) => other !== id),
+    });
 
   return (
     <Flex direction="column" alignItems="stretch" gap={6}>

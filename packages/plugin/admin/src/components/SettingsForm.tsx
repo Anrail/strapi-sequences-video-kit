@@ -11,6 +11,7 @@ import { AVAILABLE_MODES, toForm, toSettings, validateForm } from '../utils/sett
 import type { SettingsForm as FormState } from '../utils/settingsForm';
 import { NumberField } from './EncodingSettingsFields';
 import { ImpactDialog } from './ImpactDialog';
+import { LadderEditor } from './LadderEditor';
 import { LocalCliGuide, useServerUrl } from './LocalCliGuide';
 import { PresetsEditor } from './PresetsEditor';
 import { SnippetEditor } from './SnippetEditor';
@@ -232,6 +233,40 @@ export const SettingsForm = ({ canEdit }: { canEdit: boolean }) => {
               error={message('fallback.crf')}
               disabled={disabled}
               onChange={(crf) => change({ ...form, fallback: { ...form.fallback, crf } })}
+            />
+          </Half>
+        </Grid.Root>
+      </Panel>
+      <Panel title={t('ladder.title')}>
+        <LadderEditor
+          form={form}
+          errors={errors}
+          disabled={disabled}
+          canEdit={canEdit}
+          onChange={change}
+        />
+        <Divider />
+        <Grid.Root gap={4}>
+          <Half>
+            <NumberField
+              name="streamSmallHeight"
+              label={t('ladder.smallHeight')}
+              hint={t('hint.streamSmallHeight')}
+              value={form.streamSmallHeight}
+              error={message('streamSmallHeight')}
+              disabled={disabled}
+              onChange={(streamSmallHeight) => change({ ...form, streamSmallHeight })}
+            />
+          </Half>
+          <Half>
+            <NumberField
+              name="streamMaxFps"
+              label={t('stream.maxFps')}
+              hint={t('hint.streamMaxFps')}
+              value={form.streamMaxFps}
+              error={message('streamMaxFps')}
+              disabled={disabled}
+              onChange={(streamMaxFps) => change({ ...form, streamMaxFps })}
             />
           </Half>
         </Grid.Root>

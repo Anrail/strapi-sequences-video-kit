@@ -489,6 +489,7 @@ describe('list', () => {
         missingCount: 3,
         obsoleteCount: 0,
         job: { id: 2, status: 'queued', progress: null },
+        stream: null,
       },
     ]);
   });
@@ -522,6 +523,46 @@ describe('list', () => {
       job: null,
     });
     expect(ready).toMatchObject({ id: 1, outdated: false, bytes: 2, job: null });
+  });
+
+  it('gives a stream the rungs, the sound and the frame rate of its live hls variant', async () => {
+    const { service, tables } = setup();
+    const hls = (
+      rev: number,
+      fps: number,
+      rungs: number[],
+      audio: boolean,
+      retiredAt?: string
+    ) => ({
+      outputId: 'hls',
+      rev,
+      signature: 'x',
+      output: { id: 'hls', type: 'hls', ladder: [], small: 480, audio, maxFps: 30 },
+      meta: { fps, rungs },
+      retiredAt: retiredAt ?? null,
+    });
+    tables.assets.push(
+      {
+        id: 1,
+        kind: 'stream',
+        title: 'a',
+        slug: 'a',
+        status: 'ready',
+        // Re-timed by a max fps change after the encode: the live variant still plays 30.
+        common: { fps: 25 },
+        overrides: { maxFps: 25, audio: false },
+        variants: [hls(1, 24, [480], false, '2026-01-01'), hls(2, 30, [480, 720], true)],
+      },
+      { id: 2, kind: 'stream', title: 'b', slug: 'b', status: 'draft', common: {} },
+      { id: 3, kind: 'sequence', title: 'c', slug: 'c', status: 'draft', common: { fps: 30 } }
+    );
+
+    const rows = (await service.list({})).results;
+    const byId = (id: number) => rows.find((row) => row.id === id);
+
+    expect(byId(1)).toMatchObject({ fps: 30, stream: { rungs: [480, 720], audio: true } });
+    expect(byId(2)).toMatchObject({ fps: null, stream: { rungs: [], audio: false } });
+    expect(byId(3)).toMatchObject({ fps: 30, stream: null });
   });
 
   it('reports outdated only for an asset with a master and a live variant', async () => {
@@ -656,6 +697,36 @@ describe('get', () => {
     expect(copy.snippet).toBe(
       'about /api/sequences-video-kit/sequences/about About $& {{slug}} about {{other}}'
     );
+  });
+
+  it('gives an hls variant the URL of its small master, next to the full one', async () => {
+    const { service, tables } = setup();
+    tables.files.push(
+      { id: 21, name: 'master_1.m3u8', url: '/uploads/master_1.m3u8', size: 1 },
+      { id: 22, name: 'master-small_1.m3u8', url: '/uploads/master-small_1.m3u8', size: 1 }
+    );
+    tables.assets.push({
+      id: 1,
+      kind: 'stream',
+      title: 'Reel',
+      slug: 'reel',
+      status: 'ready',
+      variants: [
+        { outputId: 'hls', signature: 's', rev: 1, entryFileId: 21, smallEntryFileId: 22 },
+        { outputId: 'hls', signature: 's', rev: 2, entryFileId: 21, smallEntryFileId: 99 },
+        { outputId: 'poster', signature: 'p', rev: 1, entryFileId: 21 },
+      ],
+    });
+
+    const { variants } = await service.get(1);
+
+    expect(variants[0]).toMatchObject({
+      entryUrl: '/uploads/master_1.m3u8',
+      smallEntryUrl: '/uploads/master-small_1.m3u8',
+    });
+    // The row of the file is gone.
+    expect(variants[1]).toMatchObject({ smallEntryUrl: null });
+    expect(variants[2]).not.toHaveProperty('smallEntryUrl');
   });
 
   it('points a stream at the streams route', async () => {

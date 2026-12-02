@@ -1,6 +1,7 @@
 import type {
   AssetKind,
   CodecSettings,
+  LadderRung,
   ProcessorMode,
   SequencePreset,
   Settings,
@@ -29,19 +30,41 @@ export interface PresetForm {
   h265: CodecForm;
 }
 
+export interface RungForm {
+  /** Identifies the row while its height is edited. */
+  key: number;
+  height: string;
+  crf: string;
+  maxrateKbps: string;
+}
+
 export interface SettingsForm {
   processorMode: Settings['processorMode'];
   sequencePresets: PresetForm[];
   chunkKiB: string;
   sequenceFps: string;
   fallback: { maxWidth: string; crf: string };
+  streamLadder: RungForm[];
+  streamSmallHeight: string;
+  streamMaxFps: string;
   snippets: Settings['snippets'];
-  /** What the page does not edit, saved as it was loaded. */
-  untouched: Pick<Settings, 'streamLadder' | 'streamSmallHeight' | 'streamMaxFps'>;
 }
 
 export type FormError =
-  'id' | 'idDuplicate' | 'width' | 'gop' | 'crf' | 'chunk' | 'fps' | 'noPreset';
+  | 'id'
+  | 'idDuplicate'
+  | 'width'
+  | 'gop'
+  | 'crf'
+  | 'chunk'
+  | 'fps'
+  | 'noPreset'
+  | 'height'
+  | 'heightDuplicate'
+  | 'bitrate'
+  | 'ladderCount'
+  | 'smallHeight'
+  | 'streamFps';
 
 /** The errors of a form, by the field names the server uses. */
 export type FormErrors = Record<string, FormError>;
@@ -56,6 +79,9 @@ const WIDTH = { min: 320, max: 3840 };
 const MAX_CRF = 51;
 const CHUNK_BYTES = { min: 262144, max: 16777216 };
 const FPS = { min: 1, max: 60 };
+const RUNGS = { min: 1, max: 6 };
+const HEIGHT = { min: 144, max: 2160 };
+const MAX_STREAM_FPS = 120;
 
 /** `NaN` for an empty field, which `Number` would read as 0. */
 const toNumber = (text: string): number => (text.trim() === '' ? Number.NaN : Number(text));
@@ -78,22 +104,30 @@ const presetForm = (preset: SequencePreset, key: number): PresetForm => ({
   h265: codecForm(preset.h265),
 });
 
+const rungForm = (rung: LadderRung, key: number): RungForm => ({
+  key,
+  height: String(rung.height),
+  crf: String(rung.crf),
+  maxrateKbps: String(rung.maxrateKbps),
+});
+
 export const toForm = (settings: Settings): SettingsForm => {
-  const { streamLadder, streamSmallHeight, streamMaxFps, fallback, snippets } = settings;
+  const { fallback, snippets } = settings;
   return {
     processorMode: settings.processorMode,
     sequencePresets: settings.sequencePresets.map(presetForm),
     chunkKiB: String(settings.chunkBytes / KIB),
     sequenceFps: String(settings.sequenceFps),
     fallback: { maxWidth: String(fallback.maxWidth), crf: String(fallback.crf) },
+    streamLadder: settings.streamLadder.map(rungForm),
+    streamSmallHeight: String(settings.streamSmallHeight),
+    streamMaxFps: String(settings.streamMaxFps),
     snippets: { ...snippets },
-    untouched: { streamLadder, streamSmallHeight, streamMaxFps },
   };
 };
 
 /** Meant for a form without errors; a field that is not a number becomes `NaN`. */
 export const toSettings = (form: SettingsForm): Settings => ({
-  ...form.untouched,
   processorMode: form.processorMode,
   sequencePresets: form.sequencePresets.map((preset) => ({
     id: preset.id,
@@ -106,6 +140,13 @@ export const toSettings = (form: SettingsForm): Settings => ({
   chunkBytes: toNumber(form.chunkKiB) * KIB,
   sequenceFps: toNumber(form.sequenceFps),
   fallback: { maxWidth: toNumber(form.fallback.maxWidth), crf: toNumber(form.fallback.crf) },
+  streamLadder: form.streamLadder.map((rung) => ({
+    height: toNumber(rung.height),
+    crf: toNumber(rung.crf),
+    maxrateKbps: toNumber(rung.maxrateKbps),
+  })),
+  streamSmallHeight: toNumber(form.streamSmallHeight),
+  streamMaxFps: toNumber(form.streamMaxFps),
   snippets: { ...form.snippets },
 });
 
@@ -122,6 +163,17 @@ export const addPreset = (form: SettingsForm): SettingsForm => {
     h265: { enabled: false, crf: '27' },
   };
   return { ...form, sequencePresets: [...form.sequencePresets, preset] };
+};
+
+/** A new, empty rung of the stream ladder. */
+export const addRung = (form: SettingsForm): SettingsForm => {
+  const rung: RungForm = {
+    key: Math.max(-1, ...form.streamLadder.map(({ key }) => key)) + 1,
+    height: '',
+    crf: '',
+    maxrateKbps: '',
+  };
+  return { ...form, streamLadder: [...form.streamLadder, rung] };
 };
 
 const isInt = (value: number, min: number, max = Number.MAX_SAFE_INTEGER): boolean =>
@@ -161,6 +213,23 @@ export const validateForm = (form: SettingsForm): FormErrors => {
   if (!isInt(settings.chunkBytes, CHUNK_BYTES.min, CHUNK_BYTES.max)) errors.chunkBytes = 'chunk';
   checkWidth(settings.fallback.maxWidth, 'fallback.maxWidth');
   checkCrf(settings.fallback.crf, 'fallback.crf');
+
+  const { streamLadder, streamSmallHeight, streamMaxFps } = settings;
+  if (!isInt(streamLadder.length, RUNGS.min, RUNGS.max)) errors.streamLadder = 'ladderCount';
+  const heights = new Set<number>();
+  streamLadder.forEach((rung, index) => {
+    const at = `streamLadder[${index}]`;
+    if (heights.has(rung.height)) {
+      errors[`${at}.height`] = 'heightDuplicate';
+    } else if (!isInt(rung.height, HEIGHT.min, HEIGHT.max) || rung.height % 2 !== 0) {
+      errors[`${at}.height`] = 'height';
+    }
+    heights.add(rung.height);
+    checkCrf(rung.crf, `${at}.crf`);
+    if (!isInt(rung.maxrateKbps, 1)) errors[`${at}.maxrateKbps`] = 'bitrate';
+  });
+  if (!isInt(streamSmallHeight, 1)) errors.streamSmallHeight = 'smallHeight';
+  if (!(streamMaxFps > 0 && streamMaxFps <= MAX_STREAM_FPS)) errors.streamMaxFps = 'streamFps';
 
   return errors;
 };

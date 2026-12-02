@@ -13,6 +13,7 @@ import { EncodeActions } from '../components/EncodeActions';
 import { EncodingSettings } from '../components/EncodingSettings';
 import { JobsPanel } from '../components/JobsPanel';
 import { ScrubPreview } from '../components/ScrubPreview';
+import { StreamPreview } from '../components/StreamPreview';
 import { ReplaceMaster } from '../components/ReplaceMaster';
 import { ToneBadge } from '../components/ToneBadge';
 import { VariantsTable } from '../components/VariantsTable';
@@ -22,6 +23,7 @@ import { previewOptions } from '../utils/preview';
 import { getTranslation } from '../utils/getTranslation';
 import { overrideCount, readSections, toggleSection, writeSections } from '../utils/sections';
 import type { SectionId, SectionState } from '../utils/sections';
+import { streamSource } from '../utils/stream';
 
 const POLL_MS = 3000;
 const PERMISSIONS = [{ action: ACTION_MANAGE, subject: null }];
@@ -123,7 +125,10 @@ const Master = ({ asset, action }: { asset: AssetDetail; action?: ReactNode }) =
           name: 'fps',
           value:
             sequenceFps && sequenceFps < probe.fps
-              ? t('asset.fpsCapped', { fps: decimal(probe.fps), sequence: decimal(sequenceFps) })
+              ? t(asset.kind === 'stream' ? 'asset.fpsCappedStream' : 'asset.fpsCapped', {
+                  fps: decimal(probe.fps),
+                  sequence: decimal(sequenceFps),
+                })
               : t('asset.fpsValue', { fps: decimal(probe.fps) }),
         },
         { name: 'duration', value: t('asset.seconds', { seconds: decimal(probe.duration) }) },
@@ -303,6 +308,7 @@ const AssetPage = () => {
   const custom = asset ? overrideCount(asset) : 0;
   const activeJob = asset?.jobs.find((job) => isJobActive(job.status));
   const preview = useMemo(() => previewOptions(asset?.variants ?? []), [asset?.variants]);
+  const stream = useMemo(() => streamSource(asset?.variants ?? []), [asset?.variants]);
   const title = asset?.title ?? t('asset.title');
   const badge = asset && assetStatus(asset.status, asset.sourceFileId !== null && !asset.noMaster);
 
@@ -360,9 +366,20 @@ const AssetPage = () => {
                     )
                   }
                 />
-                {preview.length > 0 && (
+                {/* The `hls` variant of a stream reports a codec too, and is no sequence. */}
+                {asset.kind === 'sequence' && preview.length > 0 && (
                   <Section {...section('preview')} title={t('preview.title')}>
                     <ScrubPreview options={preview} posterUrl={asset.posterUrl} />
+                  </Section>
+                )}
+                {stream && asset.probe && (
+                  <Section {...section('preview')} title={t('preview.title')}>
+                    <StreamPreview
+                      source={stream}
+                      posterUrl={asset.posterUrl}
+                      width={asset.probe.width}
+                      height={asset.probe.height}
+                    />
                   </Section>
                 )}
                 <Section

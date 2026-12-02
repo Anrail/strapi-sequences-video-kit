@@ -7,19 +7,31 @@ import type { AssetRow } from '../api';
 import { assetStatus } from '../utils/encodeControls';
 import { formatBytes, formatDimensions, formatFps, variantLabel } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
+import { rungLabel } from '../utils/stream';
+import type { StreamFacts } from '../utils/stream';
 import { ToneBadge } from './ToneBadge';
 
 /** Outputs that have no size of their own. */
 const PLAIN_OUTPUTS = ['poster', 'fallback'];
 
-export const AssetCard = ({ asset }: { asset: AssetRow }) => {
+interface Props {
+  asset: AssetRow;
+  /** Of a stream, once it is read: its rungs and its sound. */
+  stream?: StreamFacts;
+}
+
+export const AssetCard = ({ asset, stream }: Props) => {
   const { formatMessage, formatNumber } = useIntl();
   const t = (id: string, values?: Record<string, string | number>) =>
     formatMessage({ id: getTranslation(id) }, values);
 
   const { job, status } = asset;
   const badge = assetStatus(status, asset.hasMaster);
-  const sizes = asset.variantIds.filter((id) => !PLAIN_OUTPUTS.includes(id));
+  const isStream = asset.kind === 'stream';
+  // A stream is one variant: its chips are the rungs that were encoded.
+  const sizes = isStream
+    ? (stream?.rungs ?? []).map(rungLabel)
+    : asset.variantIds.filter((id) => !PLAIN_OUTPUTS.includes(id)).map(variantLabel);
   const percent = Math.round(job?.progress?.percent ?? 0);
   const failed = status === 'failed' || status === 'broken';
   /** What is known of the master and its variants; nothing for an asset without either. */
@@ -28,7 +40,9 @@ export const AssetCard = ({ asset }: { asset: AssetRow }) => {
     ...(asset.width && asset.height ? [formatDimensions(asset.width, asset.height)] : []),
     ...(asset.fps ? [formatFps(asset.fps)] : []),
     ...(asset.duration ? [t('card.seconds', { seconds: decimal(asset.duration) })] : []),
-    ...(asset.frames === null ? [] : [t('card.frames', { count: asset.frames })]),
+    // A stream has no frame count: HLS plays by time.
+    ...(asset.frames === null || isStream ? [] : [t('card.frames', { count: asset.frames })]),
+    ...(stream ? [t(stream.audio ? 'card.audio.on' : 'card.audio.off')] : []),
     ...(asset.bytes > 0 ? [formatBytes(asset.bytes)] : []),
   ];
 
@@ -73,10 +87,15 @@ export const AssetCard = ({ asset }: { asset: AssetRow }) => {
               )}
             </Flex>
             {sizes.length > 0 && (
-              <Flex role="list" aria-label={t('card.variants')} gap={1} wrap="wrap">
-                {sizes.map((id) => (
-                  <Badge key={id} role="listitem" size="S">
-                    {variantLabel(id)}
+              <Flex
+                role="list"
+                aria-label={t(isStream ? 'card.rungs' : 'card.variants')}
+                gap={1}
+                wrap="wrap"
+              >
+                {sizes.map((size) => (
+                  <Badge key={size} role="listitem" size="S">
+                    {size}
                   </Badge>
                 ))}
               </Flex>

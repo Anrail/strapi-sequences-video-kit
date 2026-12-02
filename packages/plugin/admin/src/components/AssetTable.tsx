@@ -15,10 +15,12 @@ import { Images } from '@strapi/icons';
 import { useIntl } from 'react-intl';
 import { Link, useNavigate } from 'react-router-dom';
 
-import type { AssetRow } from '../api';
+import type { AssetKind, AssetRow } from '../api';
 import { assetStatus } from '../utils/encodeControls';
 import { formatBytes, formatDimensions, formatFps, variantLabel } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
+import { rungLabel } from '../utils/stream';
+import type { StreamFacts } from '../utils/stream';
 import { EncodeButton } from './EncodeButton';
 import { ToneBadge } from './ToneBadge';
 
@@ -32,11 +34,17 @@ const COLUMNS = [
   'variants',
   'weight',
 ];
+/** A stream has no frame count, and its variants are the rungs of one ladder. */
+const STREAM_COLUMNS = COLUMNS.map(
+  (column) => ({ frames: 'audio', variants: 'rungs' })[column] ?? column
+);
 /** Outputs that have no size of their own. */
 const PLAIN_OUTPUTS = ['poster', 'fallback'];
 
 interface Props {
+  kind: AssetKind;
   assets: AssetRow[];
+  /** The rungs and the sound of each stream, by asset id, once they are read. */
   canManage: boolean;
   onResume: (asset: AssetRow) => void;
   /** Called after a start or a stop, to read the assets again. */
@@ -44,21 +52,23 @@ interface Props {
 }
 
 /** The gallery as a table: one line per asset, for when there are many. */
-export const AssetTable = ({ assets, canManage, onResume, onChanged }: Props) => {
+export const AssetTable = ({ kind, assets, canManage, onResume, onChanged }: Props) => {
   const { formatMessage, formatNumber } = useIntl();
   const t = (id: string, values?: Record<string, string | number>) =>
     formatMessage({ id: getTranslation(id) }, values);
   const navigate = useNavigate();
   const decimal = (value: number) => formatNumber(value, { maximumFractionDigits: 1 });
+  const isStream = kind === 'stream';
+  const columns = isStream ? STREAM_COLUMNS : COLUMNS;
 
   return (
-    <Table colCount={COLUMNS.length + 2} rowCount={assets.length + 1}>
+    <Table colCount={columns.length + 2} rowCount={assets.length + 1}>
       <Thead>
         <Tr>
           <Th>
             <Typography variant="sigma">{t('asset.poster')}</Typography>
           </Th>
-          {COLUMNS.map((column) => (
+          {columns.map((column) => (
             <Th key={column}>
               <Typography variant="sigma">{t(`table.${column}`)}</Typography>
             </Th>
@@ -69,14 +79,23 @@ export const AssetTable = ({ assets, canManage, onResume, onChanged }: Props) =>
       <Tbody>
         {assets.map((asset) => {
           const { job, status } = asset;
-          const sizes = asset.variantIds.filter((id) => !PLAIN_OUTPUTS.includes(id));
+          const stream = asset.stream ?? undefined;
+          const sizes = isStream
+            ? (stream?.rungs ?? []).map(rungLabel)
+            : asset.variantIds.filter((id) => !PLAIN_OUTPUTS.includes(id)).map(variantLabel);
           const failed = status === 'failed' || status === 'broken';
           const badge = assetStatus(status, asset.hasMaster);
           const facts = [
             formatDimensions(asset.width, asset.height),
             formatFps(asset.fps),
             asset.duration ? t('card.seconds', { seconds: decimal(asset.duration) }) : '—',
-            asset.frames === null ? '—' : formatNumber(asset.frames),
+            isStream
+              ? stream
+                ? t(stream.audio ? 'asset.audio.yes' : 'asset.audio.no')
+                : '—'
+              : asset.frames === null
+                ? '—'
+                : formatNumber(asset.frames),
           ];
 
           return (
@@ -136,15 +155,15 @@ export const AssetTable = ({ assets, canManage, onResume, onChanged }: Props) =>
                 </Flex>
               </Td>
               {facts.map((fact, index) => (
-                <Td key={COLUMNS[index + 2]}>
+                <Td key={columns[index + 2]}>
                   <Typography textColor="neutral800">{fact}</Typography>
                 </Td>
               ))}
               <Td>
                 <Flex gap={1} wrap="wrap">
-                  {sizes.map((id) => (
-                    <Badge key={id} size="S">
-                      {variantLabel(id)}
+                  {sizes.map((size) => (
+                    <Badge key={size} size="S">
+                      {size}
                     </Badge>
                   ))}
                 </Flex>

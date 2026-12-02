@@ -152,32 +152,37 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
   const [error, setError] = useState<string | null>(null);
 
   const slugState = slugFieldState(slug, check);
-  const hasPresets = kind === 'sequence';
-  const defaultsPending = hasPresets && !defaults && !defaultsFailed;
+  const defaultsPending = !defaults && !defaultsFailed;
   const locked = creating || assetId !== null;
   const presets = defaults?.presets ?? [];
   const problems = validateEncoding(form, presets, kind);
   const hasSource = fromLibrary ? picked !== null : file !== null;
 
   useEffect(() => {
-    if (!hasPresets) return;
     let stopped = false;
     get<{ data: Settings }>(SETTINGS_URL)
       .then(({ data }) => {
         if (stopped) return;
         const { sequenceFps, chunkBytes, fallback, sequencePresets } = data.data;
-        setDefaults({ fps: sequenceFps, chunkBytes, fallback, presets: sequencePresets });
+        const { streamLadder, streamSmallHeight, streamMaxFps } = data.data;
+        setDefaults({
+          fps: sequenceFps,
+          chunkBytes,
+          fallback,
+          presets: sequencePresets,
+          stream: { ladder: streamLadder, smallHeight: streamSmallHeight, maxFps: streamMaxFps },
+        });
         // Nothing can have been typed yet: the fields wait for the defaults.
-        setForm(toForm({}, sequencePresets));
+        setForm(toForm({}, sequencePresets, streamLadder));
       })
       .catch(() => {
-        // Reading the settings needs its own permission; the server then picks the presets.
+        // Reading the settings needs its own permission; the server then picks the outputs.
         if (!stopped) setDefaultsFailed(true);
       });
     return () => {
       stopped = true;
     };
-  }, [get, hasPresets]);
+  }, [get]);
 
   // The slug follows the title until it is typed: the server derives a free one.
   useEffect(() => {
@@ -273,7 +278,7 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
 
   return (
     <UploadModal
-      title={t('create.title')}
+      title={t(`create.title.${kind}`)}
       uploading={uploading}
       // The dialog stays until the server has answered with the new asset.
       onClose={creating ? () => {} : onClose}
@@ -409,7 +414,7 @@ export const CreateDialog = ({ kind, onClose }: CreateDialogProps) => {
               <Accordion.Content>
                 <Flex direction="column" alignItems="stretch" gap={4} padding={4}>
                   <Typography variant="pi" textColor="neutral600">
-                    {t('create.advancedHint')}
+                    {t(`create.advancedHint.${kind}`)}
                   </Typography>
                   {defaultsPending ? (
                     <Typography variant="pi">{t('create.settingsLoading')}</Typography>
