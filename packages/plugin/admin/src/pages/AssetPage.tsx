@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Box, Button, Dialog, Flex, Grid, Link, Loader, Typography } from '@strapi/design-system';
+import { Box, Button, Dialog, Flex, Link, Loader, Typography } from '@strapi/design-system';
 import { ArrowLeft, Images, Trash } from '@strapi/icons';
 import { Layouts, Page, useFetchClient, useNotification, useRBAC } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
@@ -21,12 +21,6 @@ import { getTranslation } from '../utils/getTranslation';
 
 const POLL_MS = 3000;
 const PERMISSIONS = [{ action: ACTION_MANAGE, subject: null }];
-/** A grid item that stacks its panels at full width. */
-const COLUMN = {
-  direction: 'column',
-  alignItems: 'stretch',
-  justifyContent: 'flex-start',
-} as const;
 
 const useTranslate = () => {
   const { formatMessage } = useIntl();
@@ -239,20 +233,6 @@ const AssetPage = () => {
   const reload = () => setVersion((value) => value + 1);
   const preview = useMemo(() => previewOptions(asset?.variants ?? []), [asset?.variants]);
   const title = asset?.title ?? t('asset.title');
-  const jobsPanel = asset && (
-    <Panel title={t('jobs.title')}>
-      <JobsPanel
-        jobs={asset.jobs}
-        canManage={Boolean(allowedActions.canManage)}
-        onChanged={reload}
-      />
-    </Panel>
-  );
-  const copyPanel = asset && (
-    <Panel title={t('copy.title')}>
-      <CopyField copy={asset.copy} />
-    </Panel>
-  );
 
   return (
     <>
@@ -310,43 +290,29 @@ const AssetPage = () => {
                     )
                   }
                 />
-                <Grid.Root gap={4}>
-                  {preview.length > 0 ? (
-                    <>
-                      <Grid.Item col={8} m={12} s={12} xs={12} {...COLUMN} gap={4}>
-                        <Panel title={t('preview.title')}>
-                          <ScrubPreview options={preview} posterUrl={asset.posterUrl} />
-                        </Panel>
-                        {copyPanel}
-                      </Grid.Item>
-                      <Grid.Item col={4} m={12} s={12} xs={12} {...COLUMN}>
-                        {jobsPanel}
-                      </Grid.Item>
-                    </>
-                  ) : (
-                    // Without a preview the two panels share the row.
-                    <>
-                      <Grid.Item col={6} s={12} xs={12} {...COLUMN}>
-                        {jobsPanel}
-                      </Grid.Item>
-                      <Grid.Item col={6} s={12} xs={12} {...COLUMN}>
-                        {copyPanel}
-                      </Grid.Item>
-                    </>
-                  )}
-                  <Grid.Item col={12} s={12} xs={12} {...COLUMN}>
-                    <Panel
-                      title={t('variants.title')}
-                      action={
-                        allowedActions.canManage && (
-                          <EncodeActions asset={asset} onChanged={reload} />
-                        )
-                      }
-                    >
-                      <VariantsTable variants={asset.variants} diff={asset.diff} />
-                    </Panel>
-                  </Grid.Item>
-                </Grid.Root>
+                {preview.length > 0 && (
+                  <Panel title={t('preview.title')}>
+                    <ScrubPreview options={preview} posterUrl={asset.posterUrl} />
+                  </Panel>
+                )}
+                <Panel title={t('copy.title')}>
+                  <CopyField copy={asset.copy} />
+                </Panel>
+                <Panel
+                  title={t('variants.title')}
+                  action={
+                    allowedActions.canManage && <EncodeActions asset={asset} onChanged={reload} />
+                  }
+                >
+                  <VariantsTable variants={asset.variants} diff={asset.diff} />
+                </Panel>
+                <Panel title={t('jobs.title')}>
+                  <JobsPanel
+                    jobs={asset.jobs}
+                    canManage={Boolean(allowedActions.canManage)}
+                    onChanged={reload}
+                  />
+                </Panel>
                 {/* Not in the header, which mounts its actions anew when it turns sticky. */}
                 {allowedActions.canManage && (
                   <DeleteDialog asset={asset} open={confirming} onOpenChange={setConfirming} />

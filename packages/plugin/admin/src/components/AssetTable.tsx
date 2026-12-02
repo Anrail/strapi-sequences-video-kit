@@ -1,0 +1,165 @@
+import type { MouseEvent } from 'react';
+import {
+  Badge,
+  Button,
+  Flex,
+  Table,
+  Tbody,
+  Td,
+  Th,
+  Thead,
+  Tr,
+  Typography,
+} from '@strapi/design-system';
+import { Images } from '@strapi/icons';
+import { useIntl } from 'react-intl';
+import { Link, useNavigate } from 'react-router-dom';
+
+import type { AssetRow } from '../api';
+import { formatBytes, formatDimensions, statusTone, variantLabel } from '../utils/format';
+import { getTranslation } from '../utils/getTranslation';
+import { ToneBadge } from './ToneBadge';
+
+const COLUMNS = [
+  'title',
+  'status',
+  'resolution',
+  'fps',
+  'duration',
+  'frames',
+  'variants',
+  'weight',
+];
+/** Outputs that have no size of their own. */
+const PLAIN_OUTPUTS = ['poster', 'fallback'];
+
+interface Props {
+  assets: AssetRow[];
+  canManage: boolean;
+  onResume: (asset: AssetRow) => void;
+}
+
+/** The gallery as a table: one line per asset, for when there are many. */
+export const AssetTable = ({ assets, canManage, onResume }: Props) => {
+  const { formatMessage, formatNumber } = useIntl();
+  const t = (id: string, values?: Record<string, string | number>) =>
+    formatMessage({ id: getTranslation(id) }, values);
+  const navigate = useNavigate();
+  const decimal = (value: number) => formatNumber(value, { maximumFractionDigits: 1 });
+
+  return (
+    <Table colCount={COLUMNS.length + 2} rowCount={assets.length + 1}>
+      <Thead>
+        <Tr>
+          <Th>
+            <Typography variant="sigma">{t('asset.poster')}</Typography>
+          </Th>
+          {COLUMNS.map((column) => (
+            <Th key={column}>
+              <Typography variant="sigma">{t(`table.${column}`)}</Typography>
+            </Th>
+          ))}
+          <Th />
+        </Tr>
+      </Thead>
+      <Tbody>
+        {assets.map((asset) => {
+          const { job, status } = asset;
+          const sizes = asset.variantIds.filter((id) => !PLAIN_OUTPUTS.includes(id));
+          const failed = status === 'failed' || status === 'broken';
+          const facts = [
+            formatDimensions(asset.width, asset.height),
+            asset.fps ? decimal(asset.fps) : '—',
+            asset.duration ? t('card.seconds', { seconds: decimal(asset.duration) }) : '—',
+            asset.frames === null ? '—' : formatNumber(asset.frames),
+          ];
+
+          return (
+            <Tr
+              key={asset.id}
+              style={{ cursor: 'pointer' }}
+              onClick={() => navigate(`assets/${asset.id}`)}
+            >
+              <Td>
+                <Flex
+                  justifyContent="center"
+                  background="neutral150"
+                  color="neutral500"
+                  width="6.4rem"
+                  height="3.6rem"
+                  overflow="hidden"
+                  hasRadius
+                >
+                  {asset.posterUrl ? (
+                    <img
+                      src={asset.posterUrl}
+                      alt=""
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : (
+                    <Images aria-hidden />
+                  )}
+                </Flex>
+              </Td>
+              <Td>
+                <Flex direction="column" alignItems="flex-start">
+                  <Link
+                    to={`assets/${asset.id}`}
+                    style={{ textDecoration: 'none', color: 'inherit' }}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <Typography fontWeight="bold" textColor="neutral800">
+                      {asset.title}
+                    </Typography>
+                  </Link>
+                  {failed && asset.error && (
+                    <Typography variant="pi" textColor="danger600" title={asset.error}>
+                      {asset.error}
+                    </Typography>
+                  )}
+                </Flex>
+              </Td>
+              <Td>
+                <Flex gap={1} wrap="wrap">
+                  <ToneBadge tone={statusTone(status)}>{t(`status.${status}`)}</ToneBadge>
+                  {asset.outdated && <ToneBadge tone="warning">{t('card.outdated')}</ToneBadge>}
+                  {job && (
+                    <Typography variant="pi" textColor="neutral600">
+                      {`${Math.round(job.progress?.percent ?? 0)}% · ${job.progress?.stage ?? job.status}`}
+                    </Typography>
+                  )}
+                </Flex>
+              </Td>
+              {facts.map((fact, index) => (
+                <Td key={COLUMNS[index + 2]}>
+                  <Typography textColor="neutral800">{fact}</Typography>
+                </Td>
+              ))}
+              <Td>
+                <Flex gap={1} wrap="wrap">
+                  {sizes.map((id) => (
+                    <Badge key={id} size="S">
+                      {variantLabel(id)}
+                    </Badge>
+                  ))}
+                </Flex>
+              </Td>
+              <Td>
+                <Typography textColor="neutral800">
+                  {asset.bytes > 0 ? formatBytes(asset.bytes) : '—'}
+                </Typography>
+              </Td>
+              <Td onClick={(event: MouseEvent) => event.stopPropagation()}>
+                {canManage && status === 'uploading' && (
+                  <Button variant="secondary" size="S" onClick={() => onResume(asset)}>
+                    {t('card.resume')}
+                  </Button>
+                )}
+              </Td>
+            </Tr>
+          );
+        })}
+      </Tbody>
+    </Table>
+  );
+};

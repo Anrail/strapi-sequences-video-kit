@@ -13,8 +13,11 @@ import { formatBytes, formatDimensions, variantLabel } from '../utils/format';
 
 /** The canvas of a variant whose size the processor did not report, until its manifest is read. */
 const FALLBACK_SIZE = { width: 1280, height: 720 };
-/** The most of the window's height the frame takes outside full screen. */
-const MAX_HEIGHT = '80vh';
+/**
+ * The most of the window's height the frame takes outside full screen: three quarters, and less
+ * when the page header, the buttons above it and the slider below would not fit with it.
+ */
+const MAX_HEIGHT = 'max(28rem, min(75vh, 100vh - 42rem))';
 const COVER: CSSProperties = {
   position: 'absolute',
   inset: 0,

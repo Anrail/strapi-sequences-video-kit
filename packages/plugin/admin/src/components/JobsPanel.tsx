@@ -59,61 +59,72 @@ export const JobsPanel = ({ jobs, canManage, onChanged }: Props) => {
   }
 
   return (
-    <Flex direction="column" alignItems="stretch" gap={4}>
-      {jobs.map((job) => {
-        const active = isJobActive(job.status);
-        const { percent, stage } = jobProgress(job);
-        const status = t(`jobs.status.${job.status}`);
+    <>
+      <Box borderColor="neutral200" hasRadius overflow="hidden">
+        {jobs.map((job, index) => {
+          const active = isJobActive(job.status);
+          const { percent, stage } = jobProgress(job);
+          const status = t(`jobs.status.${job.status}`);
 
-        return (
-          <Box key={job.id} padding={4} borderColor="neutral200" hasRadius>
-            <Flex direction="column" alignItems="stretch" gap={2}>
-              <Flex justifyContent="space-between" gap={3} wrap="wrap">
-                <Flex gap={2} wrap="wrap">
-                  <Typography fontWeight="bold">
-                    {t('jobs.name', { id: String(job.id) })}
-                  </Typography>
-                  <ToneBadge tone={jobTone(job.status)}>{status}</ToneBadge>
-                  {job.mode && job.mode !== 'server' && <Badge>{t(`mode.${job.mode}`)}</Badge>}
-                </Flex>
-                {canManage && canRetry(job.status) && (
-                  <Button
-                    variant="secondary"
-                    size="S"
-                    loading={pending === job.id}
-                    disabled={pending !== null}
-                    onClick={() => void act(job.id, jobRetryUrl(job.id))}
-                  >
-                    {t('jobs.retry')}
-                  </Button>
-                )}
-                {canManage && active && (
-                  <Button
-                    variant="danger-light"
-                    size="S"
-                    loading={pending === job.id}
-                    disabled={pending !== null}
-                    onClick={() => void act(job.id, jobCancelUrl(job.id))}
-                  >
-                    {t('jobs.cancel')}
-                  </Button>
-                )}
-              </Flex>
-              <Typography variant="pi" textColor="neutral600">
-                {[
-                  t('jobs.attempts', { count: job.attempts }),
-                  ...(job.claimedBy ? [t('jobs.claimedBy', { worker: job.claimedBy })] : []),
-                  t('jobs.started', { date: dateOf(job.startedAt) }),
-                  t('jobs.finished', { date: dateOf(job.finishedAt) }),
-                ].join(' · ')}
-              </Typography>
-              {job.runCommand && (
-                <Flex direction="column" alignItems="stretch" gap={1}>
-                  <CodeBox name={t('jobs.runCommand')} value={job.runCommand} />
-                  <Flex justifyContent="space-between" alignItems="flex-start" gap={3} wrap="wrap">
-                    <Typography variant="pi" textColor="neutral600">
-                      {t('jobs.runHint')}
+          return (
+            <Box
+              key={job.id}
+              paddingTop={3}
+              paddingBottom={3}
+              paddingLeft={4}
+              paddingRight={4}
+              // A line between the rows, as in a table.
+              {...(index > 0 && {
+                borderColor: 'neutral200',
+                borderStyle: 'solid',
+                borderWidth: '1px 0 0 0',
+              })}
+            >
+              <Flex direction="column" alignItems="stretch" gap={2}>
+                <Flex justifyContent="space-between" gap={3}>
+                  <Flex gap={2} wrap="wrap" minWidth={0}>
+                    <Typography fontWeight="bold">
+                      {t('jobs.name', { id: String(job.id) })}
                     </Typography>
+                    <ToneBadge tone={jobTone(job.status)}>{status}</ToneBadge>
+                    {job.mode && job.mode !== 'server' && <Badge>{t(`mode.${job.mode}`)}</Badge>}
+                    <Typography variant="pi" textColor="neutral600">
+                      {[
+                        t('jobs.attempts', { count: job.attempts }),
+                        ...(job.claimedBy ? [t('jobs.claimedBy', { worker: job.claimedBy })] : []),
+                        t('jobs.started', { date: dateOf(job.startedAt) }),
+                        t('jobs.finished', { date: dateOf(job.finishedAt) }),
+                      ].join(' · ')}
+                    </Typography>
+                  </Flex>
+                  {canManage && canRetry(job.status) && (
+                    <Button
+                      variant="secondary"
+                      size="S"
+                      loading={pending === job.id}
+                      disabled={pending !== null}
+                      onClick={() => void act(job.id, jobRetryUrl(job.id))}
+                    >
+                      {t('jobs.retry')}
+                    </Button>
+                  )}
+                  {canManage && active && (
+                    <Button
+                      variant="danger-light"
+                      size="S"
+                      loading={pending === job.id}
+                      disabled={pending !== null}
+                      onClick={() => void act(job.id, jobCancelUrl(job.id))}
+                    >
+                      {t('jobs.cancel')}
+                    </Button>
+                  )}
+                </Flex>
+                {job.runCommand && (
+                  <Flex gap={4} wrap="wrap">
+                    <Box flex="1" minWidth="28rem">
+                      <CodeBox name={t('jobs.runCommand')} value={job.runCommand} />
+                    </Box>
                     <TextButton
                       startIcon={<Question />}
                       onClick={() =>
@@ -126,48 +137,48 @@ export const JobsPanel = ({ jobs, canManage, onChanged }: Props) => {
                       {t('jobs.howItWorks')}
                     </TextButton>
                   </Flex>
-                </Flex>
-              )}
-              {active && (
-                <Flex direction="column" alignItems="stretch" gap={1}>
-                  <ProgressBar value={percent} aria-label={t('jobs.progress')} />
-                  <Typography variant="pi" textColor="neutral600">
-                    {`${percent}% · ${stage ?? status}`}
-                  </Typography>
-                </Flex>
-              )}
-              {job.error && (
-                <Typography textColor="danger600" style={{ overflowWrap: 'anywhere' }}>
-                  {job.error}
-                </Typography>
-              )}
-              {job.logTail && (
-                <details>
-                  <summary style={{ cursor: 'pointer' }}>
-                    <Typography variant="pi">{t('jobs.log')}</Typography>
-                  </summary>
-                  <Box marginTop={2} padding={3} background="neutral100" hasRadius>
-                    <Typography
-                      tag="pre"
-                      variant="pi"
-                      textColor="neutral800"
-                      style={{
-                        display: 'block',
-                        fontFamily: 'monospace',
-                        maxHeight: '24rem',
-                        overflow: 'auto',
-                      }}
-                    >
-                      {job.logTail}
+                )}
+                {active && (
+                  <Flex gap={3}>
+                    <ProgressBar value={percent} aria-label={t('jobs.progress')} />
+                    <Typography variant="pi" textColor="neutral600">
+                      {`${percent}% · ${stage ?? status}`}
                     </Typography>
-                  </Box>
-                </details>
-              )}
-            </Flex>
-          </Box>
-        );
-      })}
+                  </Flex>
+                )}
+                {job.error && (
+                  <Typography textColor="danger600" style={{ overflowWrap: 'anywhere' }}>
+                    {job.error}
+                  </Typography>
+                )}
+                {job.logTail && (
+                  <details>
+                    <summary style={{ cursor: 'pointer' }}>
+                      <Typography variant="pi">{t('jobs.log')}</Typography>
+                    </summary>
+                    <Box marginTop={2} padding={3} background="neutral100" hasRadius>
+                      <Typography
+                        tag="pre"
+                        variant="pi"
+                        textColor="neutral800"
+                        style={{
+                          display: 'block',
+                          fontFamily: 'monospace',
+                          maxHeight: '24rem',
+                          overflow: 'auto',
+                        }}
+                      >
+                        {job.logTail}
+                      </Typography>
+                    </Box>
+                  </details>
+                )}
+              </Flex>
+            </Box>
+          );
+        })}
+      </Box>
       {guide && <LocalCliGuideModal {...guide} onClose={() => setGuide(null)} />}
-    </Flex>
+    </>
   );
 };

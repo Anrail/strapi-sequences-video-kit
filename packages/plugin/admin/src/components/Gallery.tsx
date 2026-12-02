@@ -1,50 +1,57 @@
 import { useEffect, useState } from 'react';
-import {
-  Box,
-  Button,
-  EmptyStateLayout,
-  Flex,
-  Loader,
-  SingleSelect,
-  SingleSelectOption,
-  Typography,
-} from '@strapi/design-system';
+import { Box, Button, EmptyStateLayout, Flex, Loader, Typography } from '@strapi/design-system';
 import { Plus } from '@strapi/icons';
 import { EmptyDocuments } from '@strapi/icons/symbols';
-import { useFetchClient, useRBAC } from '@strapi/strapi/admin';
+import { useFetchClient } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
 
-import { ACTION_MANAGE, ASSETS_URL, errorMessage } from '../api';
+import { ASSETS_URL, errorMessage } from '../api';
 import type { AssetKind, AssetList, AssetRow } from '../api';
 import { isActive } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
 import { AssetCard } from './AssetCard';
+import { AssetTable } from './AssetTable';
 import { CreateDialog, ResumeDialog } from './CreateDialog';
 
 const POLL_MS = 3000;
 /** One request covers the gallery; it has no pages yet. */
 const PAGE_SIZE = 100;
 /** Statuses, and `outdated`, which is a query of its own. */
-const FILTERS = ['all', 'ready', 'processing', 'failed', 'broken', 'outdated'] as const;
-const PERMISSIONS = [{ action: ACTION_MANAGE, subject: null }];
+export const FILTERS = ['all', 'ready', 'processing', 'failed', 'broken', 'outdated'] as const;
 
-type Filter = (typeof FILTERS)[number];
+export type Filter = (typeof FILTERS)[number];
+export type View = 'grid' | 'list';
 
 interface Props {
   kind: AssetKind;
+  filter: Filter;
+  view: View;
+  canManage: boolean;
+  /** The page asked for a new asset. */
+  adding: boolean;
+  onAdd: () => void;
+  onAddEnd: () => void;
+  /** Told how many assets are shown; null while they are read. */
+  onCount: (count: number | null) => void;
 }
 
-export const Gallery = ({ kind }: Props) => {
+/** The assets of one kind, as cards or as a table, with the dialogs that add to them. */
+export const Gallery = ({
+  kind,
+  filter,
+  view,
+  canManage,
+  adding,
+  onAdd,
+  onAddEnd,
+  onCount,
+}: Props) => {
   const { formatMessage } = useIntl();
-  const t = (id: string, values?: Record<string, number>) =>
-    formatMessage({ id: getTranslation(id) }, values);
+  const t = (id: string) => formatMessage({ id: getTranslation(id) });
   const { get } = useFetchClient();
-  const { allowedActions } = useRBAC(PERMISSIONS);
 
-  const [filter, setFilter] = useState<Filter>('all');
   const [rows, setRows] = useState<AssetRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
   const [resuming, setResuming] = useState<AssetRow | null>(null);
   /** Raised to read the assets again. */
   const [version, setVersion] = useState(0);
@@ -52,7 +59,7 @@ export const Gallery = ({ kind }: Props) => {
 
   /** Also after an unfinished upload, which leaves its asset behind. */
   const closeDialog = () => {
-    setCreating(false);
+    onAddEnd();
     setResuming(null);
     setVersion((value) => value + 1);
   };
@@ -90,35 +97,11 @@ export const Gallery = ({ kind }: Props) => {
     };
   }, [get, kind, filter, fallback, version]);
 
+  const count = rows?.length ?? null;
+  useEffect(() => onCount(count), [onCount, count]);
+
   return (
     <Flex direction="column" alignItems="stretch" gap={4}>
-      <Flex justifyContent="space-between" gap={4}>
-        <Flex gap={4}>
-          <Box width="20rem">
-            <SingleSelect
-              aria-label={t('gallery.filter')}
-              value={filter}
-              onChange={(value: string | number) => setFilter(value as Filter)}
-            >
-              {FILTERS.map((value) => (
-                <SingleSelectOption key={value} value={value}>
-                  {t(`filter.${value}`)}
-                </SingleSelectOption>
-              ))}
-            </SingleSelect>
-          </Box>
-          {rows && rows.length > 0 && (
-            <Typography textColor="neutral600">
-              {t('gallery.count', { count: rows.length })}
-            </Typography>
-          )}
-        </Flex>
-        {allowedActions.canManage && (
-          <Button startIcon={<Plus />} onClick={() => setCreating(true)}>
-            {t('gallery.add')}
-          </Button>
-        )}
-      </Flex>
       {error && (
         <Typography textColor="danger600" role="alert">
           {error}
@@ -134,13 +117,11 @@ export const Gallery = ({ kind }: Props) => {
           <EmptyStateLayout
             icon={<EmptyDocuments width="16rem" />}
             content={
-              allowedActions.canManage
-                ? `${t('gallery.empty')}. ${t('gallery.emptyHint')}`
-                : t('gallery.empty')
+              canManage ? `${t('gallery.empty')}. ${t('gallery.emptyHint')}` : t('gallery.empty')
             }
             action={
-              allowedActions.canManage && (
-                <Button variant="secondary" startIcon={<Plus />} onClick={() => setCreating(true)}>
+              canManage && (
+                <Button variant="secondary" startIcon={<Plus />} onClick={onAdd}>
                   {t('gallery.add')}
                 </Button>
               )
@@ -152,11 +133,14 @@ export const Gallery = ({ kind }: Props) => {
             content={t('gallery.emptyFilter')}
           />
         ))}
-      {rows && rows.length > 0 && (
+      {rows && rows.length > 0 && view === 'list' && (
+        <AssetTable assets={rows} canManage={canManage} onResume={setResuming} />
+      )}
+      {rows && rows.length > 0 && view === 'grid' && (
         <Box
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(32rem, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(30rem, 1fr))',
             gap: '1.6rem',
           }}
         >
@@ -172,7 +156,7 @@ export const Gallery = ({ kind }: Props) => {
             >
               <AssetCard asset={asset} />
               {/* Below the card, which is a link. */}
-              {allowedActions.canManage && asset.status === 'uploading' && (
+              {canManage && asset.status === 'uploading' && (
                 <Button variant="secondary" onClick={() => setResuming(asset)}>
                   {t('card.resume')}
                 </Button>
@@ -181,7 +165,7 @@ export const Gallery = ({ kind }: Props) => {
           ))}
         </Box>
       )}
-      {creating && <CreateDialog kind={kind} onClose={closeDialog} />}
+      {adding && <CreateDialog kind={kind} onClose={closeDialog} />}
       {resuming && <ResumeDialog asset={resuming} onClose={closeDialog} />}
     </Flex>
   );
