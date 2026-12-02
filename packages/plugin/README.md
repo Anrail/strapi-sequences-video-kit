@@ -58,16 +58,23 @@ sequence, or a stream that has no published ladder yet. The route needs the acti
 (Settings > Users & Permissions > Roles > Public, or a token).
 
 Playing it on the front:
-- Native HLS where the browser has it (Safari, `video.canPlayType('application/vnd.apple.mpegurl')`),
-  else `hls.js/light` (about 119 kB gzip; byte-range fMP4 HLS needs nothing of the full build),
-  imported only when the video nears the viewport.
-- `new Hls({ autoStartLoad: false, capLevelToPlayerSize: true })`, then `startLoad()` when it
-  should play: hls.js ignores `preload="none"`.
-- Background mode (`muted loop playsinline autoplay`, no controls): `maxBufferLength: 2,
-  maxMaxBufferLength: 4` (one 2-second segment ahead), so a looped video does not download ahead. Player mode: controls,
-  `preload="none"`, `startLoad()` on the first `play`.
+
+- Copy `front/stream-player.ts` (it ships in the npm package) into the front; it weighs about 2 kB
+  gzip. Copy it, do not import it, and note the plugin commit in the copy's header. It reads only
+  the format this plugin writes (one fMP4 file per rung, byte ranges) and appends the bytes to
+  Media Source Extensions as they arrive.
+- Safari plays HLS natively: `video.src = master`
+  (`video.canPlayType('application/vnd.apple.mpegurl')`). Elsewhere, when `canPlayWithMse()`,
+  `const player = attachStream(video, masterUrl, { bufferAhead })`; without MSE, show the poster.
+  The master and the first media playlist are fetched at once; nothing else before `start()`.
+- A background (`muted loop playsinline`, no controls) calls `player.start()` when it is in view,
+  with `bufferAhead: 2` (one 2-second segment ahead). A player (controls, `preload="none"`) calls
+  it on the first `play`, with `bufferAhead: 10`. Call `player.destroy()` when the video goes.
+- The player starts on the smallest rung (360p by default) and moves up by the measured
+  throughput, never past the first rung as wide as the video box.
 - Below 768 px of viewport use `hlsUrlSmall` and `posterUrlSmall` (a `<picture>` `<source
-  media="(max-width: 767px)">` picks the poster before any script runs).
+media="(max-width: 767px)">` picks the poster before any script runs).
+- hls.js still plays these files (`hls.js/light`, about 119 kB gzip) if a front prefers it.
 
 Per-asset settings of a stream (`overrides`, all optional, absent = the default of the plugin's
 Settings):

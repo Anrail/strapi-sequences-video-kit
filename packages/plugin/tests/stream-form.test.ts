@@ -48,6 +48,7 @@ describe('the stream settings as a form', () => {
         audio: false,
         maxFps: '',
         rungs: {
+          360: { on: true, crf: '' },
           480: { on: true, crf: '' },
           720: { on: true, crf: '' },
           1080: { on: true, crf: '' },
@@ -73,9 +74,11 @@ describe('the stream settings as a form', () => {
       f.stream.rungs[720].crf = '25';
     });
 
-    expect(valuesOf(form)).toEqual({ ladder: [{ height: 480 }, { height: 720, crf: 25 }] });
+    expect(valuesOf(form)).toEqual({
+      ladder: [{ height: 360 }, { height: 480 }, { height: 720, crf: 25 }],
+    });
     expect(valuesOf(formWith((f) => (f.stream.rungs[480].crf = '28')))).toEqual({
-      ladder: [{ height: 480, crf: 28 }, { height: 720 }, { height: 1080 }],
+      ladder: [{ height: 360 }, { height: 480, crf: 28 }, { height: 720 }, { height: 1080 }],
     });
   });
 
@@ -84,7 +87,9 @@ describe('the stream settings as a form', () => {
       f.stream.rungs[480] = { on: false, crf: '30' };
     });
 
-    expect(valuesOf(form)).toEqual({ ladder: [{ height: 720 }, { height: 1080 }] });
+    expect(valuesOf(form)).toEqual({
+      ladder: [{ height: 360 }, { height: 720 }, { height: 1080 }],
+    });
   });
 
   it('never sends a sequence key for a stream', () => {
@@ -125,16 +130,16 @@ describe('the stream settings as a form', () => {
     const overrides = {
       mode: 'background',
       audio: false,
-      ladder: [{ height: 480 }, { height: 720 }, { height: 1080 }],
+      ladder: [{ height: 360 }, { height: 480 }, { height: 720 }, { height: 1080 }],
     };
 
     expect(valuesOf(streamForm(overrides))).toEqual({});
   });
 
   it('drops a stored rung that the settings no longer have', () => {
-    const form = streamForm({ ladder: [{ height: 360 }, { height: 720 }] });
+    const form = streamForm({ ladder: [{ height: 240 }, { height: 720 }] });
 
-    expect(Object.keys(form.stream.rungs)).toEqual(['480', '720', '1080']);
+    expect(Object.keys(form.stream.rungs)).toEqual(['360', '480', '720', '1080']);
     expect(valuesOf(form)).toEqual({ ladder: [{ height: 720 }] });
   });
 
@@ -151,6 +156,7 @@ describe('the stream settings as a form', () => {
       id: 'hls',
       type: 'hls',
       ladder: [
+        { height: 360, crf: 27, maxrateKbps: 700 },
         { height: 480, crf: 26, maxrateKbps: 1200 },
         { height: 720, crf: 25, maxrateKbps: 2800 },
       ],
@@ -296,6 +302,7 @@ describe('the stream ladder of the settings page', () => {
     expect(
       made.streamLadder.map(({ height, crf, maxrateKbps }) => [height, crf, maxrateKbps])
     ).toEqual([
+      ['360', '27', '700'],
       ['480', '26', '1200'],
       ['720', '24', '2800'],
       ['1080', '23', '5000'],
@@ -309,9 +316,9 @@ describe('the stream ladder of the settings page', () => {
   it('adds an empty rung with a key of its own', () => {
     const made = addRung(form());
 
-    expect(made.streamLadder).toHaveLength(4);
-    expect(made.streamLadder[3]).toMatchObject({ height: '', crf: '', maxrateKbps: '' });
-    expect(new Set(made.streamLadder.map(({ key }) => key)).size).toBe(4);
+    expect(made.streamLadder).toHaveLength(5);
+    expect(made.streamLadder[4]).toMatchObject({ height: '', crf: '', maxrateKbps: '' });
+    expect(new Set(made.streamLadder.map(({ key }) => key)).size).toBe(5);
   });
 
   it('rejects what the server would reject', () => {
@@ -319,7 +326,7 @@ describe('the stream ladder of the settings page', () => {
       f.streamLadder[0].height = '481';
       f.streamLadder[1].height = '1080';
       f.streamLadder[1].crf = '52';
-      f.streamLadder[2].maxrateKbps = '0';
+      f.streamLadder[3].maxrateKbps = '0';
       f.streamSmallHeight = '0';
       f.streamMaxFps = '121';
     });
@@ -328,8 +335,8 @@ describe('the stream ladder of the settings page', () => {
     expect(errors).toEqual({
       'streamLadder[0].height': 'height',
       'streamLadder[1].crf': 'crf',
-      'streamLadder[2].height': 'heightDuplicate',
-      'streamLadder[2].maxrateKbps': 'bitrate',
+      'streamLadder[3].height': 'heightDuplicate',
+      'streamLadder[3].maxrateKbps': 'bitrate',
       streamSmallHeight: 'smallHeight',
       streamMaxFps: 'streamFps',
     });

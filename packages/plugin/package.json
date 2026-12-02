@@ -31,7 +31,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "front"
   ],
   "scripts": {
     "build": "strapi-plugin build",
@@ -41,7 +42,8 @@
     "test": "vitest run",
     "test:ts:front": "tsc -p admin/tsconfig.json",
     "test:ts:back": "tsc -p server/tsconfig.json",
-    "test:ts": "pnpm test:ts:back && pnpm test:ts:front"
+    "test:ts:player": "tsc -p front/tsconfig.json",
+    "test:ts": "pnpm test:ts:back && pnpm test:ts:front && pnpm test:ts:player"
   },
   "dependencies": {
     "sequences-video-kit-processor": "workspace:^",

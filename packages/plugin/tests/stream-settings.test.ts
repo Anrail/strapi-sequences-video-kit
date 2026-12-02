@@ -74,8 +74,8 @@ describe('stream overrides', () => {
     ['a rung that is no object', { ladder: [480] }, 'overrides.ladder[0] must be an object'],
     [
       'an unknown height',
-      { ladder: [{ height: 360 }] },
-      'overrides.ladder[0].height must be one of 480, 720, 1080',
+      { ladder: [{ height: 240 }] },
+      'overrides.ladder[0].height must be one of 360, 480, 720, 1080',
     ],
     [
       'a repeated height',

@@ -57,6 +57,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sequenceFps: 30,
   fallback: { maxWidth: 720, crf: 26 },
   streamLadder: [
+    { height: 360, crf: 27, maxrateKbps: 700 },
     { height: 480, crf: 26, maxrateKbps: 1200 },
     { height: 720, crf: 24, maxrateKbps: 2800 },
     { height: 1080, crf: 23, maxrateKbps: 5000 },
