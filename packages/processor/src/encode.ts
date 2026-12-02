@@ -9,7 +9,7 @@ import type { readSamples } from './af/samples';
 import { describeFile, writeBundle } from './bundle';
 import { CancelledError, SvkError } from './errors';
 import { silentEmitter, type Emit } from './events';
-import { mp4Args, posterArgs, shouldSkip } from './ffmpeg/args';
+import { mp4Args, outputSize, posterArgs, shouldSkip } from './ffmpeg/args';
 import { probe as probeFile, type ProbeResult } from './ffmpeg/probe';
 import { runFfmpeg } from './ffmpeg/run';
 import { encodeHls } from './hls/encode';
@@ -19,6 +19,7 @@ import {
   type BundleOutput,
   type JobSpec,
   type Output,
+  type PosterOutput,
   type Probe,
 } from './protocol';
 import { PROCESSOR_VERSION } from './version';
@@ -150,6 +151,40 @@ export const encodeJob = async ({
       };
     };
 
+    /** `poster.webp` and `poster-small.webp` from one ffmpeg run. */
+    const encodePoster = async (
+      poster: PosterOutput,
+      posterInput: string,
+      posterSource: ProbeResult
+    ): Promise<BundleOutput> => {
+      await mkdir(dir, { recursive: true });
+      await run({
+        bin: tools.ffmpeg,
+        args: posterArgs({
+          input: posterInput,
+          output: poster,
+          threads,
+          file: join(dir, 'poster.webp'),
+          smallFile: join(dir, 'poster-small.webp'),
+        }),
+        totalFrames,
+        nice,
+        signal,
+        onProgress: (percent) => progress('encode', percent),
+      });
+      const { width, height } = outputSize(posterSource, poster.maxWidth);
+      return {
+        id,
+        type: 'poster',
+        status: 'ok',
+        meta: { width, height },
+        files: [
+          await describeFile(dir, 'poster.webp', 'poster'),
+          await describeFile(dir, 'poster-small.webp', 'poster'),
+        ],
+      };
+    };
+
     switch (output.type) {
       case 'af':
         return encodeAf({
@@ -168,9 +203,7 @@ export const encodeJob = async ({
           read,
         });
       case 'poster':
-        return singleFile('poster.jpg', 'poster', (file) =>
-          posterArgs({ input, output, threads, file })
-        );
+        return encodePoster(output, input, source);
       case 'mp4':
         return singleFile('fallback.mp4', 'fallback', (file) =>
           mp4Args({ input, output, fps, threads, file })

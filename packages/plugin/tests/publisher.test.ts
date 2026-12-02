@@ -36,7 +36,7 @@ const OUTPUTS: Output[] = [
     gop: 12,
     chunkBytes: 1048576,
   },
-  { id: 'poster', type: 'poster', time: 0 },
+  { id: 'poster', type: 'poster', time: 0, maxWidth: 1920, smallWidth: 854, quality: 80 },
   { id: 'fallback', type: 'mp4', maxWidth: 720, crf: 26 },
   {
     id: NARROW,
@@ -121,7 +121,11 @@ const posterOutput = async (): Promise<BundleOutput> => ({
   type: 'poster',
   status: 'ok',
   meta: { width: 1920, height: 1080 },
-  files: [await put('poster', 'poster.jpg', 'poster', 'a poster')],
+  // The small one first, so that the entry is found by its name and not by its place.
+  files: [
+    await put('poster', 'poster-small.webp', 'poster', 'a small poster'),
+    await put('poster', 'poster.webp', 'poster', 'a poster'),
+  ],
 });
 
 const fallbackOutput = async (): Promise<BundleOutput> => ({
@@ -160,7 +164,7 @@ const VARIANTS = [
   variant(AF, 1, [11], { retiredAt: '2026-11-02T00:00:00.000Z' }),
   variant(AF, 2, [12]),
   variant('1280-h264', 5, [13]),
-  variant('poster', 1, [14]),
+  variant('poster', 1, [14, 16], { smallEntryFileId: 16 }),
   variant('fallback', 4, [15]),
 ];
 
@@ -177,7 +181,7 @@ const setup = () => {
     fallbackFileId: 15,
     variants: structuredClone(VARIANTS),
   });
-  for (const id of [11, 12, 13, 14, 15]) {
+  for (const id of [11, 12, 13, 14, 15, 16]) {
     fake.tables.files.push({ id, name: `old-${id}`, url: `https://cdn/1/old-${id}` });
   }
 
@@ -368,16 +372,30 @@ describe('publisher', () => {
       failed: [],
     });
 
-    const [poster, fallback] = uploads;
+    const [small, poster, fallback] = uploads;
+    expect([small.name, poster.name, fallback.name]).toEqual([
+      'poster-small.webp',
+      'poster.webp',
+      'fallback.mp4',
+    ]);
     expect(media.folder.create).not.toHaveBeenCalled();
-    expect([poster.folder, fallback.folder]).toEqual([ASSET_FOLDER, ASSET_FOLDER]);
-    expect([poster.files.mimetype, fallback.files.mimetype]).toEqual(['image/jpeg', 'video/mp4']);
+    expect([small.folder, poster.folder, fallback.folder]).toEqual([
+      ASSET_FOLDER,
+      ASSET_FOLDER,
+      ASSET_FOLDER,
+    ]);
+    expect([small.files.mimetype, poster.files.mimetype, fallback.files.mimetype]).toEqual([
+      'image/webp',
+      'image/webp',
+      'video/mp4',
+    ]);
     expect(asset()).toMatchObject({
       posterFileId: poster.row.id,
       fallbackFileId: fallback.row.id,
     });
-    expect(media.upload.remove.mock.calls.map(([file]) => file.id)).toEqual([14, 15]);
-    expect(fileIds()).toEqual([11, 12, 13, poster.row.id, fallback.row.id]);
+    // Both files of the earlier poster and its fallback.
+    expect(media.upload.remove.mock.calls.map(([file]) => file.id)).toEqual([14, 16, 15]);
+    expect(fileIds()).toEqual([11, 12, 13, small.row.id, poster.row.id, fallback.row.id]);
     expect(asset().variants.map((item: Row) => [item.outputId, item.rev])).toEqual([
       [AF, 1],
       [AF, 2],
@@ -390,13 +408,43 @@ describe('publisher', () => {
       output: OUTPUTS[1],
       folderId: ASSET_FOLDER,
       entryFileId: poster.row.id,
-      fileIds: [poster.row.id],
-      bytes: Buffer.byteLength('a poster'),
+      smallEntryFileId: small.row.id,
+      fileIds: [small.row.id, poster.row.id],
+      bytes: Buffer.byteLength('a poster') + Buffer.byteLength('a small poster'),
     });
     expect(variantOf('fallback', 5)).toMatchObject({
       entryFileId: fallback.row.id,
       fileIds: [fallback.row.id],
     });
+    expect(variantOf('fallback', 5)).not.toHaveProperty('smallEntryFileId');
+  });
+
+  it('replaces a poster published as one JPEG', async () => {
+    const { publish, asset, media, uploads } = setup();
+    asset().variants = asset().variants.map((item: Row) =>
+      item.outputId === 'poster' ? variant('poster', 1, [14]) : item
+    );
+
+    await publish(bundleOf(await posterOutput()));
+
+    expect(media.upload.remove.mock.calls.map(([file]) => file.id)).toEqual([14]);
+    expect(asset().posterFileId).toBe(uploads[1].row.id);
+  });
+
+  it.each([
+    ['poster.webp', 'poster.webp'],
+    ['poster-small.webp', 'poster-small.webp'],
+  ])('refuses a poster bundle without %s', async (name) => {
+    const { publish, media, asset } = setup();
+    const output = await posterOutput();
+    output.files = output.files!.filter((file) => file.name !== name);
+
+    const result = await publish(bundleOf(output));
+
+    expect(result.published).toEqual([]);
+    expect(result.failed).toEqual([{ id: 'poster', error: `the output has no ${name} file` }]);
+    expect(media.upload.upload).not.toHaveBeenCalled();
+    expect(asset().posterFileId).toBe(14);
   });
 
   it('keeps a new poster live when the old file cannot be removed', async () => {
@@ -408,7 +456,7 @@ describe('publisher', () => {
       failed: [],
     });
 
-    expect(asset().posterFileId).toBe(uploads[0].row.id);
+    expect(asset().posterFileId).toBe(uploads.find((item) => item.name === 'poster.webp')!.row.id);
     expect(strapi.log.error).toHaveBeenCalledWith(expect.stringContaining('the bucket is away'));
   });
 
@@ -427,7 +475,7 @@ describe('publisher', () => {
     const folder = await media.folder.create.mock.results[0].value;
     expect(media.upload.upload).toHaveBeenCalledTimes(2);
     expect(media.folder.deleteByIds).toHaveBeenCalledWith([folder.id]);
-    expect(fileIds()).toEqual([11, 12, 13, 14, 15]);
+    expect(fileIds()).toEqual([11, 12, 13, 14, 15, 16]);
     expect(asset().variants).toEqual(VARIANTS);
     expect(query(ASSET_UID).update).not.toHaveBeenCalled();
     expect(existsSync(join(workDir, 'jobs', '81', 'publish'))).toBe(false);
@@ -460,8 +508,8 @@ describe('publisher', () => {
       failed: [{ id: 'poster', error: 'database is locked' }],
     });
 
-    expect(uploads).toHaveLength(1);
-    expect(fileIds()).toEqual([11, 12, 13, 14, 15]);
+    expect(uploads).toHaveLength(2);
+    expect(fileIds()).toEqual([11, 12, 13, 14, 15, 16]);
     expect(asset()).toMatchObject({ posterFileId: 14, variants: VARIANTS });
   });
 
@@ -473,7 +521,7 @@ describe('publisher', () => {
 
     expect(result.failed).toEqual([{ id: AF, error: expect.stringContaining('c002.bin') }]);
     expect(media.folder.deleteByIds).toHaveBeenCalledTimes(1);
-    expect(fileIds()).toEqual([11, 12, 13, 14, 15]);
+    expect(fileIds()).toEqual([11, 12, 13, 14, 15, 16]);
     expect(asset().variants).toEqual(VARIANTS);
   });
 

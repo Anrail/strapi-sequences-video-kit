@@ -127,48 +127,71 @@ describe('levelFor', () => {
 });
 
 describe('posterArgs', () => {
-  const output: PosterOutput = { id: 'poster', type: 'poster' };
+  const output: PosterOutput = {
+    id: 'poster',
+    type: 'poster',
+    maxWidth: 1920,
+    smallWidth: 854,
+    quality: 80,
+  };
+  const target = (label: string, file: string, threads: string[] = [], quality = '80') => [
+    '-map',
+    `[${label}]`,
+    '-frames:v',
+    '1',
+    '-c:v',
+    'libwebp',
+    '-quality',
+    quality,
+    '-map_metadata',
+    '-1',
+    ...threads,
+    file,
+  ];
+  const graph =
+    "[0:v]split=2[a][b];[a]scale='min(1920,iw)':-2[full];[b]scale='min(854,iw)':-2[small]";
 
-  it('takes the first frame by default', () => {
-    expect(posterArgs({ input: 'in.mp4', output, threads: 0, file: 'poster.jpg' })).toEqual([
+  it('writes the full and the small WebP from one run', () => {
+    expect(
+      posterArgs({
+        input: 'in.mp4',
+        output,
+        threads: 0,
+        file: 'poster.webp',
+        smallFile: 'poster-small.webp',
+      })
+    ).toEqual([
       '-ss',
       '0',
       '-i',
       'in.mp4',
-      '-frames:v',
-      '1',
-      '-vf',
-      "scale='min(1920,iw)':-2",
-      '-q:v',
-      '2',
+      '-filter_complex',
+      graph,
       '-y',
-      'poster.jpg',
+      ...target('full', 'poster.webp'),
+      ...target('small', 'poster-small.webp'),
     ]);
   });
 
-  it('seeks to the poster time and limits threads', () => {
+  it('seeks to the poster time, takes the widths and quality, and limits threads', () => {
     expect(
       posterArgs({
         input: 'in.mp4',
-        output: { ...output, time: 1.5 },
+        output: { ...output, time: 1.5, maxWidth: 1280, smallWidth: 640, quality: 60 },
         threads: 4,
-        file: 'poster.jpg',
+        file: 'a.webp',
+        smallFile: 'b.webp',
       })
     ).toEqual([
       '-ss',
       '1.5',
       '-i',
       'in.mp4',
-      '-frames:v',
-      '1',
-      '-vf',
-      "scale='min(1920,iw)':-2",
-      '-q:v',
-      '2',
-      '-threads',
-      '4',
+      '-filter_complex',
+      "[0:v]split=2[a][b];[a]scale='min(1280,iw)':-2[full];[b]scale='min(640,iw)':-2[small]",
       '-y',
-      'poster.jpg',
+      ...target('full', 'a.webp', ['-threads', '4'], '60'),
+      ...target('small', 'b.webp', ['-threads', '4'], '60'),
     ]);
   });
 });
@@ -249,7 +272,7 @@ describe('shouldSkip', () => {
   it('never skips poster and mp4 outputs', () => {
     const outputs: Output[] = [
       af(1280),
-      { id: 'poster', type: 'poster' },
+      { id: 'poster', type: 'poster', maxWidth: 1920, smallWidth: 854, quality: 80 },
       { id: 'fallback', type: 'mp4', maxWidth: 3840, crf: 26 },
     ];
     expect(shouldSkip(outputs[1], source, outputs)).toBe(false);

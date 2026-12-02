@@ -25,7 +25,13 @@ export const ACTION_SETTINGS = `plugin::${PLUGIN_ID}.settings`;
 export type AssetKind = 'sequence' | 'stream';
 
 export type AssetStatus =
-  'draft' | 'uploading' | 'queued' | 'processing' | 'ready' | 'failed' | 'broken';
+  | 'draft'
+  | 'uploading'
+  | 'queued'
+  | 'processing'
+  | 'ready'
+  | 'failed'
+  | 'broken';
 
 export type JobStatus =
   | 'queued'
@@ -59,6 +65,8 @@ export interface AssetRow {
   status: AssetStatus;
   error: string | null;
   posterUrl: string | null;
+  /** The small poster (`poster-small.webp`), or `posterUrl` when there is none. */
+  posterUrlSmall: string | null;
   /** Whether a master is recorded, so that the asset can be encoded. */
   hasMaster: boolean;
   width: number | null;
@@ -229,6 +237,7 @@ export interface AssetDetail {
   defaults: EncodingDefaults;
   noMaster: boolean;
   posterUrl: string | null;
+  posterUrlSmall: string | null;
   fallbackUrl: string | null;
   sourceUrl: string | null;
   /** Approximate size of the master file (Strapi stores kB). */

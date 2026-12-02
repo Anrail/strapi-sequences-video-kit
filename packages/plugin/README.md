@@ -7,7 +7,7 @@ Streaming (HLS) publishing and its content API are in; the admin has no Streamin
 
 ## Requirements
 
-Strapi 5, Node 20–24, `ffmpeg` and `ffprobe` 6.1 or newer with `libx264` and `libx265`, and a
+Strapi 5, Node 20–24, `ffmpeg` and `ffprobe` 6.1 or newer with `libx264`, `libx265` and `libwebp`, and a
 working directory on disk, outside the project.
 
 ## Install
@@ -40,7 +40,8 @@ with absolute URLs:
 {
   "hlsUrl": "https://cdn.example/1/2/master_x.m3u8",
   "hlsUrlSmall": "https://cdn.example/1/2/master-small_x.m3u8",
-  "posterUrl": "https://cdn.example/1/2/poster_x.jpg",
+  "posterUrl": "https://cdn.example/1/2/poster_x.webp",
+  "posterUrlSmall": "https://cdn.example/1/2/poster-small_x.webp",
   "aspectRatio": "16 / 9",
   "mode": "background",
   "duration": 6,
@@ -49,6 +50,9 @@ with absolute URLs:
 ```
 
 `hlsUrlSmall` is `hlsUrl` when there is no small master, and `posterUrl` is `null` without a poster.
+The poster is a WebP, 1920 px wide at most (`posterUrl`), with a 854 px one (`posterUrlSmall`).
+`posterUrlSmall` is `posterUrl` for a poster published before the small one existed. Use
+`posterUrlSmall` where you use `master-small.m3u8` (below 768 px of viewport).
 `aspectRatio` is the master's width / height, reduced. The answer is 404 for an unknown slug, a
 sequence, or a stream that has no published ladder yet. The route needs the action `stream.findOne`
 (Settings > Users & Permissions > Roles > Public, or a token).
@@ -67,6 +71,41 @@ Settings):
 Changing one of them marks the stream as outdated; nothing is encoded until Start. `fps`, `codecs`,
 `gop`, `chunkBytes`, `fallback` and `crf` belong to sequences and are refused for a stream, as the
 stream keys are for a sequence.
+
+## Sequences
+
+`GET /api/sequences-video-kit/sequences/:slug` answers the bare object of a scroll sequence, with
+absolute URLs. `variants` are ordered by width, then codec:
+
+```json
+{
+  "slug": "about",
+  "title": "About",
+  "fps": 30,
+  "totalFrames": 239,
+  "duration": 7.97,
+  "width": 3840,
+  "height": 2160,
+  "posterUrl": "https://cdn.example/1/2/poster_x.webp",
+  "posterUrlSmall": "https://cdn.example/1/2/poster-small_x.webp",
+  "fallbackUrl": "https://cdn.example/1/2/fallback_x.mp4",
+  "variants": [
+    {
+      "id": "1920-h264",
+      "width": 1920,
+      "height": 1080,
+      "codec": "h264",
+      "codecString": "avc1.640028",
+      "bytes": 1920000,
+      "manifestUrl": "https://cdn.example/1/2/manifest_x.json"
+    }
+  ]
+}
+```
+
+`posterUrl` and `fallbackUrl` are `null` without them. `posterUrlSmall` is `posterUrl` for a poster
+published before the small one existed. Use `posterUrlSmall` where you use `master-small.m3u8`
+(below 768 px of viewport). The route needs the action `sequence.findOne`.
 
 ## Running jobs on a developer machine (`local-cli`)
 

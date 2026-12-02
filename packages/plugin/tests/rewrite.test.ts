@@ -144,6 +144,8 @@ describe('mimeFor', () => {
     expect(mimeFor('master.m3u8')).toBe('application/vnd.apple.mpegurl');
     expect(mimeFor('poster.jpg')).toBe('image/jpeg');
     expect(mimeFor('poster.jpeg')).toBe('image/jpeg');
+    expect(mimeFor('poster.webp')).toBe('image/webp');
+    expect(mimeFor('poster-small.webp')).toBe('image/webp');
   });
 
   it('throws on any other name', () => {

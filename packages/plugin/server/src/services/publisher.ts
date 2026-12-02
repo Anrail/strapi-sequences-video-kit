@@ -37,6 +37,9 @@ const FILE_FIELDS = { poster: 'posterFileId', mp4: 'fallbackFileId' } as const;
 /** The names of the two masters of an `hls` output (spec 5): the entry and the small one. */
 const HLS_MASTER = 'master.m3u8';
 const HLS_MASTER_SMALL = 'master-small.m3u8';
+/** The names of the two files of a `poster` output: the full one is the entry. */
+const POSTER = 'poster.webp';
+const POSTER_SMALL = 'poster-small.webp';
 /** Upload order (spec 9.2): a file comes after every file it names. Other roles are leaves. */
 const UPLOAD_RANKS: Partial<Record<FileRole, number>> = {
   'af-manifest': 1,
@@ -48,7 +51,7 @@ interface PublishedVariant extends Variant {
   rev: number;
   folderId: number;
   entryFileId: number;
-  /** An `hls` output only: `master-small.m3u8`. */
+  /** An `hls` output: `master-small.m3u8`. A `poster` output: `poster-small.webp`. */
   smallEntryFileId?: number;
   fileIds: number[];
   meta: NonNullable<BundleOutput['meta']>;
@@ -260,15 +263,21 @@ const publisher = ({ strapi }: { strapi: Core.Strapi }) => {
     if (hasSwitched(await findAsset(assetId), specOutput, job.startedAt)) return;
     const files = output.files ?? [];
     const entryRole = ENTRY_ROLES[specOutput.type];
-    const isHls = specOutput.type === 'hls';
+    // These two outputs have a small entry next to the entry, found by name.
+    const names =
+      specOutput.type === 'hls'
+        ? { entry: HLS_MASTER, small: HLS_MASTER_SMALL }
+        : specOutput.type === 'poster'
+          ? { entry: POSTER, small: POSTER_SMALL }
+          : undefined;
     const entry = files.find(
-      (file) => file.role === entryRole && (!isHls || file.name === HLS_MASTER)
+      (file) => file.role === entryRole && (!names || file.name === names.entry)
     );
-    if (!entry) throw new Error(`the output has no ${isHls ? HLS_MASTER : entryRole} file`);
-    const smallEntry = isHls
-      ? files.find((file) => file.role === entryRole && file.name === HLS_MASTER_SMALL)
+    if (!entry) throw new Error(`the output has no ${names?.entry ?? entryRole} file`);
+    const smallEntry = names
+      ? files.find((file) => file.role === entryRole && file.name === names.small)
       : undefined;
-    if (isHls && !smallEntry) throw new Error(`the output has no ${HLS_MASTER_SMALL} file`);
+    if (names && !smallEntry) throw new Error(`the output has no ${names.small} file`);
     const sourceDir = join(bundleDir, output.id);
     await verifyFiles(sourceDir, files);
 

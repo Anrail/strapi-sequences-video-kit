@@ -61,7 +61,14 @@ describe('signatureOf', () => {
   });
 
   it('leaves the frame rate out for outputs that do not use it (poster, hls)', () => {
-    const poster: Output = { id: 'poster', type: 'poster', time: 0 };
+    const poster: Output = {
+      id: 'poster',
+      type: 'poster',
+      time: 0,
+      maxWidth: 1920,
+      smallWidth: 854,
+      quality: 80,
+    };
     const hls: Output = {
       id: 'hls',
       type: 'hls',
@@ -75,6 +82,19 @@ describe('signatureOf', () => {
     expect(signatureOf(poster, { fps: 30 })).toBe(signatureOf(poster, {}));
     expect(signatureOf(hls, { fps: 30 })).toBe(signatureOf(hls, { fps: 24 }));
     expect(signatureOf(output, { fps: 30 })).not.toBe(signatureOf(output, { fps: 25 }));
+  });
+
+  it('names maxWidth, quality and smallWidth for a poster recorded as a JPEG', () => {
+    const jpeg = { id: 'poster', type: 'poster', time: 0 } as Output;
+    const live = {
+      outputId: 'poster',
+      signature: signatureOf(jpeg, {}),
+      output: jpeg,
+    };
+    const { stale } = diffVariants({ kind: 'stream', variants: [live] }, DEFAULT_SETTINGS);
+    expect(stale).toHaveLength(1);
+    expect(stale[0]!.id).toBe('poster');
+    expect([...stale[0]!.changed].sort()).toEqual(['maxWidth', 'quality', 'smallWidth']);
   });
 
   it('changes only for the output whose crf is overridden', () => {

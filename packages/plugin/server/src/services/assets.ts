@@ -15,6 +15,7 @@ import {
 } from '../constants';
 import { asset as assetType } from '../content-types/asset';
 import { processorEnv, runProcessor, type ExecFile } from '../core/exec';
+import { livePosterSmallFileId, posterUrlSmallOf } from '../core/poster';
 import { purgeReason, requestPurge } from '../core/purge-request';
 import type { Settings } from '../core/settings';
 import { diffVariants } from '../core/signature';
@@ -858,7 +859,9 @@ const assets = ({ strapi, execFile }: Dependencies) => {
           rows().count({ where }) as Promise<number>,
         ]);
       const [found, total] = await (onlyOutdated ? outdatedPage() : storedPage());
-      const urlOf = await fileUrls(found.map((asset) => asset.posterFileId));
+      const urlOf = await fileUrls(
+        found.flatMap((asset) => [asset.posterFileId, livePosterSmallFileId(asset.variants)])
+      );
       const active: JobRow[] = found.length
         ? await jobs().findMany({
             where: {
@@ -889,6 +892,10 @@ const assets = ({ strapi, execFile }: Dependencies) => {
           status: asset.status,
           error: asset.error ?? null,
           posterUrl: urlOf(asset.posterFileId),
+          posterUrlSmall: posterUrlSmallOf(
+            urlOf(asset.posterFileId),
+            urlOf(livePosterSmallFileId(asset.variants))
+          ),
           hasMaster: Boolean(asset.sourceFileId),
           width: asset.probe?.width ?? null,
           height: asset.probe?.height ?? null,
@@ -929,6 +936,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         }) as Promise<JobRow[]>,
         fileUrls([
           asset.posterFileId,
+          livePosterSmallFileId(variants),
           asset.fallbackFileId,
           asset.sourceFileId,
           ...variants.flatMap((variant) => [variant.entryFileId, variant.smallEntryFileId]),
@@ -994,6 +1002,10 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         // Without the row of its file the asset cannot be encoded again.
         noMaster: sourceUrl === null,
         posterUrl: urlOf(asset.posterFileId),
+        posterUrlSmall: posterUrlSmallOf(
+          urlOf(asset.posterFileId),
+          urlOf(livePosterSmallFileId(variants))
+        ),
         fallbackUrl: urlOf(asset.fallbackFileId),
         sourceUrl,
         // For display only: files.size is in kB rounded to 0.01, not an exact byte count.

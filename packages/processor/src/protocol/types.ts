@@ -14,11 +14,21 @@ export interface AfOutput {
   chunkBytes: number;
 }
 
+/**
+ * The three fields after `time` were added with the WebP poster in two widths. Nothing is
+ * published to npm, so no compatibility with an older processor is kept.
+ */
 export interface PosterOutput {
   id: string;
   type: 'poster';
   /** Seconds, default 0. */
   time?: number;
+  /** Width of `poster.webp`, never above the source width. */
+  maxWidth: number;
+  /** Width of `poster-small.webp`, never above the source width. */
+  smallWidth: number;
+  /** WebP quality, 1 to 100. */
+  quality: number;
 }
 
 export interface Mp4Output {
@@ -59,7 +69,13 @@ export interface Probe {
 }
 
 export type FileRole =
-  'chunk' | 'media' | 'poster' | 'fallback' | 'af-manifest' | 'hls-playlist' | 'hls-master';
+  | 'chunk'
+  | 'media'
+  | 'poster'
+  | 'fallback'
+  | 'af-manifest'
+  | 'hls-playlist'
+  | 'hls-master';
 
 export interface BundleFile {
   name: string;

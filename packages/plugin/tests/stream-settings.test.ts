@@ -203,7 +203,7 @@ describe('start encoding a stream', () => {
         audio: true,
         maxFps: 24,
       },
-      { id: 'poster', type: 'poster', time: 0 },
+      { id: 'poster', type: 'poster', time: 0, maxWidth: 1920, smallWidth: 854, quality: 80 },
     ]);
     expect(validateJobSpec(job.spec)).toMatchObject({ ok: true });
     expect(row.common).toEqual({ fps: 24 });
@@ -234,7 +234,9 @@ describe('the frame rate of a stream', () => {
     expect(row.common).toEqual({ fps: 24 });
     const { diff, outdated } = await context.service.get(1);
     expect(diff.stale.map((item) => item.id)).toContain('hls');
-    expect(diff.stale.find((item) => item.id === 'hls')?.changed).toEqual(expect.arrayContaining(['maxFps']));
+    expect(diff.stale.find((item) => item.id === 'hls')?.changed).toEqual(
+      expect.arrayContaining(['maxFps'])
+    );
     expect(outdated).toBe(true);
     expect(context.tables.jobs).toEqual([]);
   });

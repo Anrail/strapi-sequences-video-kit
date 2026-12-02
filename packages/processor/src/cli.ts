@@ -207,9 +207,10 @@ const checkServer = async (given: string, tokenFile: string | undefined): Promis
           return failed(`${url} answered HTTP ${error.status}: ${redact(error.message)}`);
       }
     }
-    const message = (error as Error).name === 'TimeoutError'
-      ? `no answer within ${HELLO_TIMEOUT_MS / 1000} s`
-      : redact((error as Error).message);
+    const message =
+      (error as Error).name === 'TimeoutError'
+        ? `no answer within ${HELLO_TIMEOUT_MS / 1000} s`
+        : redact((error as Error).message);
     return failed(message.startsWith('cannot reach') ? message : `cannot reach ${url}: ${message}`);
   }
 };
@@ -218,11 +219,12 @@ const doctor = async ({ values, io, deps, ffmpeg, ffprobe }: Context): Promise<n
   const tools = await (deps.detectTools ?? findTools)({ ffmpeg, ffprobe });
   const versionOf = (tool: { ok: boolean; version?: string }) =>
     tool.ok ? (tool.version ?? 'unknown') : null;
-  const toolsOk = tools.ffmpeg.ok && tools.encoders.libx264;
+  const toolsOk = tools.ffmpeg.ok && tools.encoders.libx264 && tools.encoders.libwebp;
   const problems: string[] = [];
   if (!tools.ffmpeg.ok) problems.push('ffmpeg not found (set SVK_FFMPEG or --ffmpeg)');
   if (!tools.ffprobe.ok) problems.push('ffprobe not found (set SVK_FFPROBE or --ffprobe)');
   if (tools.ffmpeg.ok && !tools.encoders.libx264) problems.push('libx264 missing');
+  if (tools.ffmpeg.ok && !tools.encoders.libwebp) problems.push('libwebp missing');
 
   const given = values.server || process.env.SVK_SERVER || '';
   const server = given === '' ? undefined : await checkServer(given, values['token-file']);
@@ -439,7 +441,12 @@ export async function main(
     parsed = parse(argv);
   } catch (error) {
     // Without a strict parser, is the command `run`?
-    const loose = parseArgs({ args: argv, options: OPTIONS, strict: false, allowPositionals: true });
+    const loose = parseArgs({
+      args: argv,
+      options: OPTIONS,
+      strict: false,
+      allowPositionals: true,
+    });
     if (loose.positionals[0] === 'run') {
       return runUsageError(io, (error as Error).message, loose.values.json === true);
     }

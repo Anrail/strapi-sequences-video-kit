@@ -114,9 +114,9 @@ export const AssetTable = ({ kind, assets, canManage, onResume, onChanged }: Pro
                   overflow="hidden"
                   hasRadius
                 >
-                  {asset.posterUrl ? (
+                  {(asset.posterUrlSmall ?? asset.posterUrl) ? (
                     <img
-                      src={asset.posterUrl}
+                      src={asset.posterUrlSmall ?? asset.posterUrl ?? undefined}
                       alt=""
                       style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                     />

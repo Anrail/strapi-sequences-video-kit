@@ -54,6 +54,11 @@ export interface Asset {
 
 const CODECS = ['h264', 'h265'] as const;
 
+/** The two WebP posters of a stream or a sequence (spec 4.3): fixed, not settings. */
+export const POSTER_MAX_WIDTH = 1920;
+export const POSTER_SMALL_WIDTH = 854;
+export const POSTER_QUALITY = 80;
+
 /** The rungs of a stream, ascending: the chosen heights of the ladder, each with its own CRF. */
 const streamRungs = (asset: Asset, settings: Settings): HlsOutput['ladder'] => {
   const chosen = asset.overrides?.ladder;
@@ -107,7 +112,14 @@ const sequenceOutputs = (asset: Asset, settings: Settings): AfOutput[] => {
 /** Every output the asset should have under these settings (spec 11). */
 export const desiredOutputs = (asset: Asset, settings: Settings): Output[] => {
   const { overrides } = asset;
-  const poster: Output = { id: 'poster', type: 'poster', time: overrides?.posterTime ?? 0 };
+  const poster: Output = {
+    id: 'poster',
+    type: 'poster',
+    time: overrides?.posterTime ?? 0,
+    maxWidth: POSTER_MAX_WIDTH,
+    smallWidth: POSTER_SMALL_WIDTH,
+    quality: POSTER_QUALITY,
+  };
 
   if (asset.kind === 'stream') {
     const hls: Output = {

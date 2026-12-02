@@ -58,9 +58,9 @@ export const AssetCard = ({ asset, stream }: Props) => {
           color="neutral500"
           style={{ aspectRatio: '16 / 9' }}
         >
-          {asset.posterUrl ? (
+          {(asset.posterUrlSmall ?? asset.posterUrl) ? (
             <img
-              src={asset.posterUrl}
+              src={asset.posterUrlSmall ?? asset.posterUrl ?? undefined}
               alt=""
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             />

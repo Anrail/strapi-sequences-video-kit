@@ -9,7 +9,6 @@ interface Size {
   height: number;
 }
 
-const POSTER_MAX_WIDTH = 1920;
 const MAX_LEVEL_4_PIXELS = 2097152;
 
 const scaleFilter = (maxWidth: number) => `scale='min(${maxWidth},iw)':-2`;
@@ -87,31 +86,50 @@ export const afArgs = ({
   ];
 };
 
+/**
+ * One run, two WebP files: the full poster and the small one. The input is decoded once and split.
+ * `poster-small.webp` is the file for `master-small.m3u8` viewports.
+ */
 export const posterArgs = ({
   input,
   output,
   threads,
   file,
+  smallFile,
 }: {
   input: string;
   output: PosterOutput;
   threads: number;
   file: string;
-}): string[] => [
-  '-ss',
-  String(output.time ?? 0),
-  '-i',
-  input,
-  '-frames:v',
-  '1',
-  '-vf',
-  scaleFilter(POSTER_MAX_WIDTH),
-  '-q:v',
-  '2',
-  ...threadArgs(threads),
-  '-y',
-  file,
-];
+  smallFile: string;
+}): string[] => {
+  const target = (label: string, path: string) => [
+    '-map',
+    `[${label}]`,
+    '-frames:v',
+    '1',
+    '-c:v',
+    'libwebp',
+    '-quality',
+    String(output.quality),
+    '-map_metadata',
+    '-1',
+    ...threadArgs(threads),
+    path,
+  ];
+  return [
+    '-ss',
+    String(output.time ?? 0),
+    '-i',
+    input,
+    '-filter_complex',
+    `[0:v]split=2[a][b];[a]${scaleFilter(output.maxWidth)}[full];` +
+      `[b]${scaleFilter(output.smallWidth)}[small]`,
+    '-y',
+    ...target('full', file),
+    ...target('small', smallFile),
+  ];
+};
 
 /** The plain MP4 for devices without WebCodecs. */
 export const mp4Args = ({

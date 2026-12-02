@@ -22,7 +22,8 @@ const hls = (extra: Row = {}) =>
 
 const seed = (tables: ReturnType<typeof makeStrapi>['tables'], patch: Row = {}) => {
   tables.files.push(
-    { id: 11, url: '/uploads/poster_x.jpg' },
+    { id: 11, url: '/uploads/poster_x.webp' },
+    { id: 12, url: '/uploads/poster-small_x.webp' },
     { id: 20, url: `${CDN}/master_x.m3u8` },
     { id: 21, url: `${CDN}/master-small_x.m3u8` }
   );
@@ -36,7 +37,7 @@ const seed = (tables: ReturnType<typeof makeStrapi>['tables'], patch: Row = {}) 
     probe: { width: 1920, height: 1080, fps: 30, duration: 6, frames: 180, hasAudio: false },
     common: { fps: 30 },
     overrides: {},
-    variants: [variant('poster', 11), hls()],
+    variants: [variant('poster', 11, { smallEntryFileId: 12 }), hls()],
     ...patch,
   });
 };
@@ -75,7 +76,8 @@ describe('stream controller', () => {
     expect(ctx.body).toEqual({
       hlsUrl: `${CDN}/master_x.m3u8`,
       hlsUrlSmall: `${CDN}/master-small_x.m3u8`,
-      posterUrl: 'https://api.example.com/uploads/poster_x.jpg',
+      posterUrl: 'https://api.example.com/uploads/poster_x.webp',
+      posterUrlSmall: 'https://api.example.com/uploads/poster-small_x.webp',
       aspectRatio: '16 / 9',
       mode: 'background',
       duration: 6,
@@ -124,11 +126,34 @@ describe('stream controller', () => {
     });
   });
 
-  it('answers a null posterUrl when there is none', async () => {
+  it('answers a null posterUrl and posterUrlSmall when there is no poster', async () => {
     const { find, tables } = setup();
-    seed(tables, { posterFileId: null });
+    seed(tables, { posterFileId: null, variants: [hls()] });
 
-    expect((await find('showreel')).body.posterUrl).toBeNull();
+    expect((await find('showreel')).body).toMatchObject({ posterUrl: null, posterUrlSmall: null });
+  });
+
+  it('answers posterUrl as posterUrlSmall for a poster published without a small one', async () => {
+    const { find, tables } = setup();
+    seed(tables, { variants: [variant('poster', 11), hls()] });
+
+    expect((await find('showreel')).body).toMatchObject({
+      posterUrl: 'https://api.example.com/uploads/poster_x.webp',
+      posterUrlSmall: 'https://api.example.com/uploads/poster_x.webp',
+    });
+  });
+
+  it('answers posterUrl as posterUrlSmall when the small poster has no file row', async () => {
+    const { find, tables } = setup();
+    seed(tables);
+    tables.files.splice(
+      tables.files.findIndex((file) => file.id === 12),
+      1
+    );
+
+    expect((await find('showreel')).body.posterUrlSmall).toBe(
+      'https://api.example.com/uploads/poster_x.webp'
+    );
   });
 
   it('ignores a retired revision', async () => {
@@ -180,5 +205,15 @@ describe('stream controller', () => {
     );
 
     expectNotFound(await find('showreel'));
+  });
+});
+
+describe('posterUrlSmallOf', () => {
+  it('is the small URL, the full one for an older poster, null without a full poster', async () => {
+    const { posterUrlSmallOf } = await import('../server/src/core/poster');
+    expect(posterUrlSmallOf('full.webp', 'small.webp')).toBe('small.webp');
+    expect(posterUrlSmallOf('poster.jpg', null)).toBe('poster.jpg');
+    expect(posterUrlSmallOf(null, 'small.webp')).toBeNull();
+    expect(posterUrlSmallOf(undefined, undefined)).toBeNull();
   });
 });

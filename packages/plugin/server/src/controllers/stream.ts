@@ -2,6 +2,7 @@ import type { Core } from '@strapi/strapi';
 import type { Probe } from 'sequences-video-kit-processor/protocol';
 
 import { ASSET_UID } from '../constants';
+import { livePosterSmallFileId, posterUrlSmallOf } from '../core/poster';
 import { isValidSlug } from '../core/slug';
 import type { Variant } from '../core/spec';
 import { notFound } from '../errors';
@@ -52,19 +53,22 @@ const stream = ({ strapi }: { strapi: Core.Strapi }) => {
     const hls = live.at(-1);
     if (!hls) throw missing;
 
+    const posterSmallId = livePosterSmallFileId(asset.variants);
     const urlOf = await fileUrls(
       strapi,
-      [asset.posterFileId, hls.entryFileId, hls.smallEntryFileId],
+      [asset.posterFileId, posterSmallId, hls.entryFileId, hls.smallEntryFileId],
       origin
     );
     const hlsUrl = urlOf(hls.entryFileId);
     // Nothing to play without master.m3u8.
     if (!hlsUrl) throw missing;
 
+    const posterUrl = urlOf(asset.posterFileId);
     return {
       hlsUrl,
       hlsUrlSmall: urlOf(hls.smallEntryFileId) ?? hlsUrl,
-      posterUrl: urlOf(asset.posterFileId),
+      posterUrl,
+      posterUrlSmall: posterUrlSmallOf(posterUrl, urlOf(posterSmallId)),
       aspectRatio: aspectRatioOf(asset.probe),
       mode: asset.overrides?.mode ?? 'background',
       duration: asset.probe.duration,

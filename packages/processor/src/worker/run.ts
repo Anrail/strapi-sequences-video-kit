@@ -109,7 +109,8 @@ const setupMessage = (error: HttpError): string | undefined => {
 
 const finalStop = (status: string, error?: string): Stop => {
   if (status === 'done') return new Stop(0, status);
-  if (status === 'partial') return new Stop(0, status, `some outputs failed: ${error ?? 'unknown'}`);
+  if (status === 'partial')
+    return new Stop(0, status, `some outputs failed: ${error ?? 'unknown'}`);
   if (status === 'failed') {
     return new Stop(2, 'failed', `the job failed on the server: ${error ?? 'unknown'}`);
   }
@@ -363,6 +364,9 @@ export const runJob = async (
       emit({ event: 'log', level: 'info', message: 'reusing the bundle of an earlier run' });
       return reused;
     }
+    if (!tools.encoders.libwebp && spec.outputs.some((output) => output.type === 'poster')) {
+      throw new Stop(3, 'setup-error', 'ffmpeg has no libwebp encoder, which a poster needs');
+    }
     await removeDir(bundleDir);
     checkAborted();
     try {
@@ -468,8 +472,9 @@ export const runJob = async (
         return failJob(`the server rejected the bundle: ${error.message}`, false);
       }
       if (!(error instanceof HttpError) || error.status !== 422) throw error;
-      const missing = (error.details as { missing?: { output: string; name: string }[] } | undefined)
-        ?.missing;
+      const missing = (
+        error.details as { missing?: { output: string; name: string }[] } | undefined
+      )?.missing;
       const again = filesOf(bundle).filter(({ output, file }) =>
         (missing ?? []).some((item) => item.output === output && item.name === file.name)
       );

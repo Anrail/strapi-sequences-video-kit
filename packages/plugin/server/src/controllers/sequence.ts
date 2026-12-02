@@ -2,6 +2,7 @@ import type { Core } from '@strapi/strapi';
 import type { OutputMeta, Probe } from 'sequences-video-kit-processor/protocol';
 
 import { ASSET_UID } from '../constants';
+import { livePosterSmallFileId, posterUrlSmallOf } from '../core/poster';
 import { isValidSlug } from '../core/slug';
 import type { Variant } from '../core/spec';
 import { notFound } from '../errors';
@@ -45,11 +46,18 @@ const sequence = ({ strapi }: { strapi: Core.Strapi }) => {
     const live = (asset.variants ?? []).filter(
       (variant) => !variant.retiredAt && AF_OUTPUT.test(variant.outputId)
     );
+    const posterSmallId = livePosterSmallFileId(asset.variants);
     const urlOf = await fileUrls(
       strapi,
-      [asset.posterFileId, asset.fallbackFileId, ...live.map((variant) => variant.entryFileId)],
+      [
+        asset.posterFileId,
+        posterSmallId,
+        asset.fallbackFileId,
+        ...live.map((variant) => variant.entryFileId),
+      ],
       origin
     );
+    const posterUrl = urlOf(asset.posterFileId);
     const variants = live
       .flatMap((variant) => {
         const manifestUrl = urlOf(variant.entryFileId);
@@ -76,7 +84,8 @@ const sequence = ({ strapi }: { strapi: Core.Strapi }) => {
       duration: asset.probe?.duration,
       width: asset.probe?.width,
       height: asset.probe?.height,
-      posterUrl: urlOf(asset.posterFileId),
+      posterUrl,
+      posterUrlSmall: posterUrlSmallOf(posterUrl, urlOf(posterSmallId)),
       fallbackUrl: urlOf(asset.fallbackFileId),
       variants: variants.map(({ row }) => row),
     };

@@ -28,7 +28,7 @@ const spec = (audio: boolean): JobSpec => ({
       audio,
       maxFps: 30,
     },
-    { id: 'poster', type: 'poster' },
+    { id: 'poster', type: 'poster', maxWidth: 1920, smallWidth: 854, quality: 80 },
   ],
 });
 
@@ -125,7 +125,7 @@ describe.skipIf(!process.env.SVK_FFMPEG)('hls output', () => {
     const small = await readFile(join(folder, 'master-small.m3u8'), 'utf8');
     expect(small).toContain('v480.m3u8');
     expect(small).not.toContain('v720.m3u8');
-    expect(await readdir(join(outDir, 'poster'))).toEqual(['poster.jpg']);
+    expect(await readdir(join(outDir, 'poster'))).toEqual(['poster-small.webp', 'poster.webp']);
 
     await rm(join(TMP, 'hls-sample'), { recursive: true, force: true });
     await cp(outDir, join(TMP, 'hls-sample'), { recursive: true });

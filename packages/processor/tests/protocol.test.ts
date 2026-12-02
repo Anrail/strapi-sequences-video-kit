@@ -40,7 +40,7 @@ const sequenceSpec = (): any => ({
       gop: 12,
       chunkBytes: 1048576,
     },
-    { id: 'poster', type: 'poster', time: 0 },
+    { id: 'poster', type: 'poster', time: 0, maxWidth: 1920, smallWidth: 854, quality: 80 },
     { id: 'fallback', type: 'mp4', maxWidth: 720, crf: 26 },
   ],
   limits: { threads: 0, nice: 19 },
@@ -64,7 +64,7 @@ const streamSpec = (): any => ({
       audio: false,
       maxFps: 30,
     },
-    { id: 'poster', type: 'poster' },
+    { id: 'poster', type: 'poster', maxWidth: 1920, smallWidth: 854, quality: 80 },
   ],
 });
 
@@ -263,6 +263,28 @@ describe('validateJobSpec', () => {
   it('rejects a bad mp4 width and poster time', () => {
     expectSpecError((s) => (s.outputs[3].maxWidth = 721), 'outputs[3].maxWidth must be');
     expectSpecError((s) => (s.outputs[2].time = -1), 'outputs[2].time must be');
+  });
+
+  it.each([
+    ['maxWidth', 1921, 'outputs[2].maxWidth must be a positive even integer'],
+    ['maxWidth', 0, 'outputs[2].maxWidth must be a positive even integer'],
+    ['maxWidth', undefined, 'outputs[2].maxWidth must be a positive even integer'],
+    ['smallWidth', 853, 'outputs[2].smallWidth must be a positive even integer'],
+    ['smallWidth', 85.5, 'outputs[2].smallWidth must be a positive even integer'],
+    ['smallWidth', undefined, 'outputs[2].smallWidth must be a positive even integer'],
+    ['smallWidth', 1922, 'outputs[2].smallWidth must not exceed maxWidth'],
+    ['quality', 0, 'outputs[2].quality must be an integer from 1 to 100'],
+    ['quality', 101, 'outputs[2].quality must be an integer from 1 to 100'],
+    ['quality', 80.5, 'outputs[2].quality must be an integer from 1 to 100'],
+    ['quality', undefined, 'outputs[2].quality must be an integer from 1 to 100'],
+  ])('rejects a poster with %s %s', (field, value, message) => {
+    expectSpecError((s) => (s.outputs[2][field] = value), message);
+  });
+
+  it('accepts a poster whose small width equals its width', () => {
+    const spec = sequenceSpec();
+    spec.outputs[2].smallWidth = spec.outputs[2].maxWidth;
+    expect(specErrors(spec)).toEqual([]);
   });
 
   it('rejects an hls output in a sequence job', () => {

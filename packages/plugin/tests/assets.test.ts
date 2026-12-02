@@ -70,7 +70,8 @@ const seed = (tables: ReturnType<typeof setup>['tables']) => {
   };
   tables.files.push(
     { id: 10, url: '/uploads/master.mov', size: 6223.13 },
-    { id: 11, url: '/uploads/poster.jpg' },
+    { id: 11, url: '/uploads/poster.webp' },
+    { id: 15, url: '/uploads/poster-small.webp' },
     { id: 12, url: '/uploads/fallback.mp4' },
     { id: 13, url: '/uploads/manifest_720.json' },
     { id: 14, url: 'https://cdn.example/1/2/manifest_old.json' }
@@ -92,7 +93,13 @@ const seed = (tables: ReturnType<typeof setup>['tables']) => {
     variants: [
       { outputId: '720-h264', signature: signature('720-h264'), entryFileId: 13, bytes: 1000 },
       { outputId: '1280-h264', signature: 'outdated', entryFileId: 99, bytes: 200 },
-      { outputId: 'poster', signature: signature('poster'), entryFileId: 11, bytes: 30 },
+      {
+        outputId: 'poster',
+        signature: signature('poster'),
+        entryFileId: 11,
+        smallEntryFileId: 15,
+        bytes: 30,
+      },
       {
         outputId: '1920-h264',
         signature: 'old',
@@ -475,7 +482,8 @@ describe('list', () => {
         slug: 'about',
         status: 'ready',
         error: null,
-        posterUrl: '/uploads/poster.jpg',
+        posterUrl: '/uploads/poster.webp',
+        posterUrlSmall: '/uploads/poster-small.webp',
         hasMaster: true,
         width: 1920,
         height: 1080,
@@ -492,6 +500,32 @@ describe('list', () => {
         stream: null,
       },
     ]);
+  });
+
+  it('falls back to posterUrl for posterUrlSmall in the list and the asset', async () => {
+    const { service, tables } = setup();
+    tables.files.push({ id: 11, url: '/uploads/poster.webp' });
+    tables.assets.push({
+      id: 3,
+      kind: 'stream',
+      title: 'c',
+      slug: 'c',
+      status: 'ready',
+      posterFileId: 11,
+      variants: [{ outputId: 'poster', signature: 'x', entryFileId: 11 }],
+    });
+    tables.assets.push({ id: 4, kind: 'stream', title: 'd', slug: 'd', status: 'draft' });
+
+    const { results } = await service.list({});
+    const byId = (id: number) => results.find((row) => row.id === id);
+
+    expect(byId(3)).toMatchObject({
+      posterUrl: '/uploads/poster.webp',
+      posterUrlSmall: '/uploads/poster.webp',
+    });
+    expect(byId(4)).toMatchObject({ posterUrl: null, posterUrlSmall: null });
+    expect(await service.get(3)).toMatchObject({ posterUrlSmall: '/uploads/poster.webp' });
+    expect(await service.get(4)).toMatchObject({ posterUrlSmall: null });
   });
 
   it('reports a draft without a master and a finished asset without a job', async () => {
@@ -657,7 +691,8 @@ describe('get', () => {
       folderId: 3,
       outdated: true,
       noMaster: false,
-      posterUrl: '/uploads/poster.jpg',
+      posterUrl: '/uploads/poster.webp',
+      posterUrlSmall: '/uploads/poster-small.webp',
       fallbackUrl: '/uploads/fallback.mp4',
       sourceUrl: '/uploads/master.mov',
       // files.size is in kB: shown, never used as an exact byte count.
@@ -671,7 +706,7 @@ describe('get', () => {
     expect(asset.variants.map(({ outputId, entryUrl }) => [outputId, entryUrl])).toEqual([
       ['720-h264', '/uploads/manifest_720.json'],
       ['1280-h264', null],
-      ['poster', '/uploads/poster.jpg'],
+      ['poster', '/uploads/poster.webp'],
       ['1920-h264', 'https://cdn.example/1/2/manifest_old.json'],
     ]);
     expect(asset.jobs.map(({ id }) => id)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3]);

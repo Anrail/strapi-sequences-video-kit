@@ -33,8 +33,9 @@ const af = (outputId: string, entryFileId: number, width: number, extra: Row = {
 
 const seed = (tables: ReturnType<typeof makeStrapi>['tables'], overrides: Row = {}) => {
   tables.files.push(
-    { id: 11, url: '/uploads/poster_x.jpg' },
+    { id: 11, url: '/uploads/poster_x.webp' },
     { id: 12, url: `${CDN}/fallback_x.mp4` },
+    { id: 13, url: '/uploads/poster-small_x.webp' },
     { id: 20, url: '/uploads/manifest_720.json' },
     { id: 21, url: `${CDN}/manifest_1920_h264.json` },
     { id: 22, url: `${CDN}/manifest_1920_h265.json` },
@@ -52,7 +53,7 @@ const seed = (tables: ReturnType<typeof makeStrapi>['tables'], overrides: Row = 
     common: { fps: 30 },
     variants: [
       af('1920-h265', 22, 1920),
-      variant('poster', 11),
+      variant('poster', 11, { smallEntryFileId: 13 }),
       af('720-h264', 23, 640, { retiredAt: RETIRED_AT }),
       af('1920-h264', 21, 1920),
       variant('fallback', 12),
@@ -103,7 +104,8 @@ describe('sequence controller', () => {
       duration: 7.97,
       width: 3840,
       height: 2160,
-      posterUrl: 'https://api.example.com/uploads/poster_x.jpg',
+      posterUrl: 'https://api.example.com/uploads/poster_x.webp',
+      posterUrlSmall: 'https://api.example.com/uploads/poster-small_x.webp',
       fallbackUrl: `${CDN}/fallback_x.mp4`,
       variants: [
         {
@@ -143,7 +145,7 @@ describe('sequence controller', () => {
 
     const { body } = await find('about', 'http://127.0.0.1:1337');
 
-    expect(body.posterUrl).toBe('http://127.0.0.1:1337/uploads/poster_x.jpg');
+    expect(body.posterUrl).toBe('http://127.0.0.1:1337/uploads/poster_x.webp');
     expect(body.variants[0].manifestUrl).toBe('http://127.0.0.1:1337/uploads/manifest_720.json');
   });
 
@@ -153,7 +155,7 @@ describe('sequence controller', () => {
 
     const { body } = await find('about');
 
-    expect(body.posterUrl).toBe('/uploads/poster_x.jpg');
+    expect(body.posterUrl).toBe('/uploads/poster_x.webp');
   });
 
   it('omits retired variants', async () => {
@@ -173,6 +175,29 @@ describe('sequence controller', () => {
     const { body } = await find('about');
 
     expect(body).toMatchObject({ posterUrl: null, fallbackUrl: null });
+  });
+
+  it('answers posterUrl as posterUrlSmall for a poster published without a small one', async () => {
+    const { find, tables } = setup();
+    seed(tables);
+    tables.assets[0].variants = tables.assets[0].variants.map((item: Row) =>
+      item.outputId === 'poster' ? variant('poster', 11) : item
+    );
+
+    const { body } = await find('about');
+
+    expect(body.posterUrl).toBe('https://api.example.com/uploads/poster_x.webp');
+    expect(body.posterUrlSmall).toBe(body.posterUrl);
+  });
+
+  it('answers a null posterUrlSmall when there is no poster', async () => {
+    const { find, tables } = setup();
+    seed(tables, { posterFileId: null });
+    tables.assets[0].variants = tables.assets[0].variants.filter(
+      (item: Row) => item.outputId !== 'poster'
+    );
+
+    expect((await find('about')).body).toMatchObject({ posterUrl: null, posterUrlSmall: null });
   });
 
   it('omits a variant whose manifest has no file row', async () => {

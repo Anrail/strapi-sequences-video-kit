@@ -14,7 +14,7 @@ export interface Tool {
 export interface Tools {
   ffmpeg: Tool;
   ffprobe: Tool;
-  encoders: { libx264: boolean; libx265: boolean; aac: boolean };
+  encoders: { libx264: boolean; libx265: boolean; libwebp: boolean; aac: boolean };
 }
 
 interface FfprobeStream {
@@ -149,6 +149,7 @@ export const detectTools = async ({
     encoders: {
       libx264: names.has('libx264'),
       libx265: names.has('libx265'),
+      libwebp: names.has('libwebp'),
       aac: names.has('aac'),
     },
   };

@@ -74,7 +74,7 @@ describe('desiredOutputs of a sequence', () => {
         gop: 12,
         chunkBytes: 1048576,
       },
-      { id: 'poster', type: 'poster', time: 0 },
+      { id: 'poster', type: 'poster', time: 0, maxWidth: 1920, smallWidth: 854, quality: 80 },
       { id: 'fallback', type: 'mp4', maxWidth: 720, crf: 26 },
     ]);
   });
@@ -87,7 +87,7 @@ describe('desiredOutputs of a sequence', () => {
 
     expect(desiredOutputs(asset, makeSettings())).toEqual([
       expect.objectContaining({ id: '720-h264', crf: 20 }),
-      { id: 'poster', type: 'poster', time: 1.5 },
+      { id: 'poster', type: 'poster', time: 1.5, maxWidth: 1920, smallWidth: 854, quality: 80 },
       { id: 'fallback', type: 'mp4', maxWidth: 720, crf: 30 },
     ]);
   });
@@ -146,7 +146,7 @@ describe('desiredOutputs of a stream', () => {
         audio: false,
         maxFps: 30,
       },
-      { id: 'poster', type: 'poster', time: 0 },
+      { id: 'poster', type: 'poster', time: 0, maxWidth: 1920, smallWidth: 854, quality: 80 },
     ]);
   });
 
@@ -155,7 +155,7 @@ describe('desiredOutputs of a stream', () => {
 
     expect(desiredOutputs(asset, makeSettings())).toEqual([
       expect.objectContaining({ id: 'hls', audio: true }),
-      { id: 'poster', type: 'poster', time: 2 },
+      { id: 'poster', type: 'poster', time: 2, maxWidth: 1920, smallWidth: 854, quality: 80 },
     ]);
   });
 });

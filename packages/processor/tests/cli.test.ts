@@ -11,7 +11,7 @@ const TMP = join(__dirname, '..', '.tmp');
 const TOOLS: Tools = {
   ffmpeg: { ok: true, path: 'ffmpeg', version: '7.1' },
   ffprobe: { ok: true, path: 'ffprobe', version: '7.1' },
-  encoders: { libx264: true, libx265: false, aac: true },
+  encoders: { libx264: true, libx265: false, libwebp: true, aac: true },
 };
 
 const SPEC = {
@@ -19,7 +19,7 @@ const SPEC = {
   jobId: '81',
   kind: 'sequence',
   source: {},
-  outputs: [{ id: 'poster', type: 'poster' }],
+  outputs: [{ id: 'poster', type: 'poster', maxWidth: 1920, smallWidth: 854, quality: 80 }],
 };
 
 type EncodeJob = NonNullable<Deps['encodeJob']>;
@@ -98,7 +98,7 @@ describe('svk doctor', () => {
       protocol: { min: 1, max: 1 },
       ffmpeg: '7.1',
       ffprobe: '7.1',
-      encoders: { libx264: true, libx265: false, aac: true },
+      encoders: { libx264: true, libx265: false, libwebp: true, aac: true },
       node: process.versions.node,
       ok: true,
       problems: [],
@@ -117,7 +117,7 @@ describe('svk doctor', () => {
     const c = capture();
     const detectTools = async () => ({
       ...TOOLS,
-      encoders: { libx264: false, libx265: false, aac: true },
+      encoders: { libx264: false, libx265: false, libwebp: true, aac: true },
     });
 
     expect(await main(['doctor'], c.io, { detectTools })).toBe(1);
@@ -380,26 +380,31 @@ describe('svk help', () => {
     expect(argv.length === 0 ? c.err.join('') : c.out.join('')).toContain('svk run');
   });
 
-  it.each([[['run', '--help']], [['help', 'run']]])('prints the help of run for %j', async (argv) => {
-    const c = capture();
-    expect(await main(argv, c.io)).toBe(0);
-    const text = c.out.join('');
-    for (const part of [
-      'SVK_TOKEN',
-      'SVK_SERVER',
-      '--token-file',
-      '--source',
-      '"event":"summary"',
-      '130',
-      'Exit codes',
-    ]) {
-      expect(text).toContain(part);
+  it.each([[['run', '--help']], [['help', 'run']]])(
+    'prints the help of run for %j',
+    async (argv) => {
+      const c = capture();
+      expect(await main(argv, c.io)).toBe(0);
+      const text = c.out.join('');
+      for (const part of [
+        'SVK_TOKEN',
+        'SVK_SERVER',
+        '--token-file',
+        '--source',
+        '"event":"summary"',
+        '130',
+        'Exit codes',
+      ]) {
+        expect(text).toContain(part);
+      }
+      const examples = text
+        .split('\n')
+        .filter((line) => line.trim().startsWith('svk run --server'));
+      expect(examples.length).toBeGreaterThanOrEqual(2);
+      expect(text).toContain('svk doctor --json --server');
+      for (const line of text.split('\n')) expect(line.length).toBeLessThan(100);
     }
-    const examples = text.split('\n').filter((line) => line.trim().startsWith('svk run --server'));
-    expect(examples.length).toBeGreaterThanOrEqual(2);
-    expect(text).toContain('svk doctor --json --server');
-    for (const line of text.split('\n')) expect(line.length).toBeLessThan(100);
-  });
+  );
 
   it('prints the usage for another command with --help', async () => {
     const c = capture();
@@ -528,7 +533,7 @@ describe('svk doctor --server', () => {
     const missing = async () => ({
       ...TOOLS,
       ffmpeg: { ok: false, path: 'ffmpeg' },
-      encoders: { libx264: false, libx265: false, aac: false },
+      encoders: { libx264: false, libx265: false, libwebp: true, aac: false },
     });
     expect(await main(['doctor', '--json', '--server', url], c.io, { detectTools: missing })).toBe(
       1
@@ -542,12 +547,25 @@ describe('svk doctor --server', () => {
     const c = capture();
     const noX264 = async () => ({
       ...TOOLS,
-      encoders: { libx264: false, libx265: false, aac: true },
+      encoders: { libx264: false, libx265: false, libwebp: true, aac: true },
     });
     expect(await main(['doctor', '--json'], c.io, { detectTools: noX264 })).toBe(1);
     const report = JSON.parse(c.out.join(''));
     expect(report.ok).toBe(false);
     expect(report.problems).toEqual(['libx264 missing']);
     expect(report).not.toHaveProperty('server');
+  });
+
+  it('reports libwebp as a problem and exits 1 when it is missing', async () => {
+    const c = capture();
+    const noWebp = async () => ({
+      ...TOOLS,
+      encoders: { libx264: true, libx265: false, libwebp: false, aac: true },
+    });
+    expect(await main(['doctor', '--json'], c.io, { detectTools: noWebp })).toBe(1);
+    const report = JSON.parse(c.out.join(''));
+    expect(report.ok).toBe(false);
+    expect(report.problems).toEqual(['libwebp missing']);
+    expect(report.encoders.libwebp).toBe(false);
   });
 });

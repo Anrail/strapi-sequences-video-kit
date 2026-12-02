@@ -165,13 +165,16 @@ const ENCODERS = `Encoders:
  V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC (codec h264)
  V....D libx264rgb           libx264 H.264 RGB (codec h264)
  V....D libx265              libx265 H.265 / HEVC (codec hevc)
+ V..... libwebp              libwebp WebP image (codec webp)
+ V..... libwebp_anim         libwebp WebP image (codec webp)
  A....D aac                  AAC (Advanced Audio Coding)
 `;
 
-/** Similar names and descriptions, but none of the three encoders. */
+/** Similar names and descriptions, but none of the four encoders. */
 const OTHER_ENCODERS = `Encoders:
  ------
  V....D libx264rgb           libx264 H.264 RGB (codec h264)
+ V..... webp_something        not libwebp (codec webp)
  V....D hevc_nvenc           NVIDIA NVENC hevc encoder, not libx265 (codec hevc)
  A....D aac_mf               AAC via MediaFoundation (codec aac)
 `;
@@ -191,7 +194,7 @@ describe('detectTools', () => {
     expect(await detectTools({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', spawn })).toEqual({
       ffmpeg: { ok: true, path: 'ffmpeg', version: '6.1.1-3ubuntu5' },
       ffprobe: { ok: true, path: 'ffprobe', version: '6.1.1-3ubuntu5' },
-      encoders: { libx264: true, libx265: true, aac: true },
+      encoders: { libx264: true, libx265: true, libwebp: true, aac: true },
     });
     expect(spawn.mock.calls.map((call) => call.slice(0, 2))).toEqual(
       expect.arrayContaining([
@@ -208,7 +211,7 @@ describe('detectTools', () => {
       ffprobe: 'ffprobe',
       spawn: tools(OTHER_ENCODERS),
     });
-    expect(result.encoders).toEqual({ libx264: false, libx265: false, aac: false });
+    expect(result.encoders).toEqual({ libx264: false, libx265: false, libwebp: false, aac: false });
   });
 
   it('reports a missing binary as not ok', async () => {
@@ -219,7 +222,7 @@ describe('detectTools', () => {
     });
     expect(result.ffmpeg).toEqual({ ok: false, path: '/missing/ffmpeg' });
     expect(result.ffprobe.ok).toBe(true);
-    expect(result.encoders).toEqual({ libx264: false, libx265: false, aac: false });
+    expect(result.encoders).toEqual({ libx264: false, libx265: false, libwebp: false, aac: false });
   });
 
   it('does not throw when spawn itself throws', async () => {

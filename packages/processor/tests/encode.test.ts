@@ -39,7 +39,7 @@ const SPEC: JobSpec = {
       gop: 12,
       chunkBytes: 262144,
     },
-    { id: 'poster', type: 'poster', time: 0 },
+    { id: 'poster', type: 'poster', time: 0, maxWidth: 1920, smallWidth: 854, quality: 80 },
     { id: 'fallback', type: 'mp4', maxWidth: 720, crf: 26 },
   ],
 };
@@ -59,8 +59,10 @@ type Run = typeof runFfmpeg;
 
 /** Writes a small file for the target of the arguments, which is the last one. */
 const fakeRun: Run = async ({ args, onProgress }) => {
-  const file = args[args.length - 1]!;
-  await writeFile(file, `fake ${basename(file)}`);
+  const files = args.filter((arg) => arg.endsWith('.webp'));
+  for (const file of files.length > 0 ? files : [args[args.length - 1]!]) {
+    await writeFile(file, `fake ${basename(file)}`);
+  }
   onProgress?.(50);
   onProgress?.(100);
 };
@@ -192,8 +194,10 @@ describe('encodeJob', () => {
     expect(manifest.chunks.map((chunk: { file: string }) => chunk.file)).toEqual(chunkNames);
 
     expect(poster!.files!.map((file) => [file.name, file.role])).toEqual([
-      ['poster.jpg', 'poster'],
+      ['poster.webp', 'poster'],
+      ['poster-small.webp', 'poster'],
     ]);
+    expect(poster!.meta).toEqual({ width: 1920, height: 1080 });
     expect(fallback!.files!.map((file) => [file.name, file.role])).toEqual([
       ['fallback.mp4', 'fallback'],
     ]);
@@ -313,7 +317,7 @@ describe('encodeJob', () => {
             audio: false,
             maxFps: 30,
           },
-          { id: 'poster', type: 'poster' },
+          { id: 'poster', type: 'poster', maxWidth: 1920, smallWidth: 854, quality: 80 },
         ],
       },
     });

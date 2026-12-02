@@ -118,6 +118,18 @@ const OUTPUT_CHECKS: Record<
     if (time !== undefined && !(Number.isFinite(time) && (time as number) >= 0)) {
       errors.push(`${path}.time must be a number of at least 0`);
     }
+    const { maxWidth, smallWidth, quality } = output;
+    if (!isEvenInt(maxWidth, 1, Number.MAX_SAFE_INTEGER)) {
+      errors.push(`${path}.maxWidth must be a positive even integer`);
+    }
+    if (!isEvenInt(smallWidth, 1, Number.MAX_SAFE_INTEGER)) {
+      errors.push(`${path}.smallWidth must be a positive even integer`);
+    } else if (isInt(maxWidth, 1) && (smallWidth as number) > (maxWidth as number)) {
+      errors.push(`${path}.smallWidth must not exceed maxWidth`);
+    }
+    if (!isInt(quality, 1) || (quality as number) > 100) {
+      errors.push(`${path}.quality must be an integer from 1 to 100`);
+    }
   },
   mp4: (output, path, errors) => {
     checkMaxWidth(output.maxWidth, path, errors);

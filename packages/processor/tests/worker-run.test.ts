@@ -16,7 +16,7 @@ const TMP = join(__dirname, '..', '.tmp');
 const TOOLS: Tools = {
   ffmpeg: { ok: true, path: 'ffmpeg', version: '7.1' },
   ffprobe: { ok: true, path: 'ffprobe', version: '7.1' },
-  encoders: { libx264: true, libx265: false, aac: true },
+  encoders: { libx264: true, libx265: false, libwebp: true, aac: true },
 };
 
 const SPEC: JobSpec = {
@@ -25,9 +25,17 @@ const SPEC: JobSpec = {
   kind: 'sequence',
   source: {},
   outputs: [
-    { id: 'poster', type: 'poster' },
+    { id: 'poster', type: 'poster', maxWidth: 1920, smallWidth: 854, quality: 80 },
     { id: 'fallback', type: 'mp4', maxWidth: 720, crf: 26 },
-    { id: '2560-h264', type: 'af', maxWidth: 2560, codec: 'h264', crf: 23, gop: 12, chunkBytes: 262144 },
+    {
+      id: '2560-h264',
+      type: 'af',
+      maxWidth: 2560,
+      codec: 'h264',
+      crf: 23,
+      gop: 12,
+      chunkBytes: 262144,
+    },
   ],
 };
 
@@ -36,7 +44,13 @@ type EncodeJob = NonNullable<Deps['encodeJob']>;
 /** Writes a small real bundle: poster 250 bytes (3 parts), fallback 120 bytes (2 parts). */
 const fakeEncode = (): EncodeJob & ReturnType<typeof vi.fn> =>
   vi.fn(async ({ spec, outDir, emit, sourcePath }) => {
-    emit?.({ event: 'start', jobId: spec.jobId, outputs: ['poster'], processor: '0', ffmpeg: '7.1' });
+    emit?.({
+      event: 'start',
+      jobId: spec.jobId,
+      outputs: ['poster'],
+      processor: '0',
+      ffmpeg: '7.1',
+    });
     for (const [id, name, size] of [
       ['poster', 'poster.jpg', 250],
       ['fallback', 'fallback.mp4', 120],
@@ -164,11 +178,32 @@ describe('svk run: a full run', () => {
     expect(result.code).toBe(0);
     const names = result.events.map((e) => e.event);
     expect(names[0]).toBe('claim');
-    expect(result.events[0]).toEqual({ event: 'claim', jobId: '7', server: fake.url, resumed: false });
-    expect(names).toEqual(expect.arrayContaining(['start', 'progress', 'done', 'upload', 'publish']));
+    expect(result.events[0]).toEqual({
+      event: 'claim',
+      jobId: '7',
+      server: fake.url,
+      resumed: false,
+    });
+    expect(names).toEqual(
+      expect.arrayContaining(['start', 'progress', 'done', 'upload', 'publish'])
+    );
     expect(result.events.filter((e) => e.event === 'upload')).toEqual([
-      { event: 'upload', output: 'poster', name: 'poster.jpg', sentParts: 3, skippedParts: 0, totalParts: 3 },
-      { event: 'upload', output: 'fallback', name: 'fallback.mp4', sentParts: 2, skippedParts: 0, totalParts: 2 },
+      {
+        event: 'upload',
+        output: 'poster',
+        name: 'poster.jpg',
+        sentParts: 3,
+        skippedParts: 0,
+        totalParts: 3,
+      },
+      {
+        event: 'upload',
+        output: 'fallback',
+        name: 'fallback.mp4',
+        sentParts: 2,
+        skippedParts: 0,
+        totalParts: 2,
+      },
     ]);
     expect(result.events.filter((e) => e.event === 'publish')).toEqual([
       { event: 'publish', status: 'publishing' },
@@ -346,7 +381,11 @@ describe('svk run: setup and claim failures', () => {
     fake.helloStatus = status;
     const result = await run();
     expect(result.code).toBe(3);
-    expect(summaryOf(result.events)).toMatchObject({ ok: false, exitCode: 3, status: 'setup-error' });
+    expect(summaryOf(result.events)).toMatchObject({
+      ok: false,
+      exitCode: 3,
+      status: 'setup-error',
+    });
     expect(fake.calls(/claim/)).toHaveLength(0);
   });
 
@@ -355,6 +394,16 @@ describe('svk run: setup and claim failures', () => {
     const result = await run({ deps: { detectTools } });
     expect(result.code).toBe(3);
     expect(fake.requests).toHaveLength(0);
+  });
+
+  it('exits 3 before encoding when libwebp is missing and the job has a poster', async () => {
+    const detectTools = async () => ({ ...TOOLS, encoders: { ...TOOLS.encoders, libwebp: false } });
+    const encodeJob = fakeEncode();
+    const result = await run({ deps: { detectTools, encodeJob } });
+    expect(result.code).toBe(3);
+    expect(summaryOf(result.events)).toMatchObject({ status: 'setup-error' });
+    expect(summaryOf(result.events).message).toContain('libwebp');
+    expect(encodeJob).not.toHaveBeenCalled();
   });
 
   it('exits 3 when ffmpeg is missing', async () => {
@@ -405,7 +454,11 @@ describe('svk run: encode failures', () => {
     const result = await run({ deps: { encodeJob } });
 
     expect(result.code).toBe(2);
-    expect(fake.failedCall).toMatchObject({ lease: 'lease-0123456789abcdef', error: 'unreadable source', retryable: false });
+    expect(fake.failedCall).toMatchObject({
+      lease: 'lease-0123456789abcdef',
+      error: 'unreadable source',
+      retryable: false,
+    });
     expect(typeof fake.failedCall!.logTail).toBe('string');
     expect(summaryOf(result.events)).toMatchObject({ exitCode: 2, status: 'failed' });
     expect(existsSync(runDir())).toBe(true);
@@ -489,10 +542,12 @@ describe('svk run: resume', () => {
     const uploads = second.events.filter((e) => e.event === 'upload');
     expect(uploads.map((u) => u.skippedParts)).toEqual([3, 1]);
     expect(uploads.map((u) => u.sentParts)).toEqual([0, 1]);
-    expect(
-      second.events.some((e) => e.event === 'log' && /reus/i.test(String(e.message)))
-    ).toBe(true);
-    expect(summaryOf(second.events)).toMatchObject({ uploaded: { files: 2, sentParts: 1, skippedParts: 4 } });
+    expect(second.events.some((e) => e.event === 'log' && /reus/i.test(String(e.message)))).toBe(
+      true
+    );
+    expect(summaryOf(second.events)).toMatchObject({
+      uploaded: { files: 2, sentParts: 1, skippedParts: 4 },
+    });
     expect(existsSync(runDir())).toBe(false);
   });
 

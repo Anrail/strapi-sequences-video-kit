@@ -30,6 +30,19 @@ const setup = () => {
       variants: [
         { outputId: '720-h264', entryFileId: 20, fileIds: [20, 21] },
         {
+          outputId: 'poster',
+          entryFileId: 11,
+          smallEntryFileId: 13,
+          fileIds: [13, 11],
+        },
+        {
+          outputId: 'poster',
+          entryFileId: 40,
+          smallEntryFileId: 41,
+          fileIds: [40, 41],
+          retiredAt: '2026-11-02T00:00:00.000Z',
+        },
+        {
           outputId: '720-h264',
           entryFileId: 30,
           fileIds: [30, 31],
@@ -65,6 +78,7 @@ describe('media.delete listener', () => {
     ['the entry file of a live variant', 20],
     ['another file of a live variant', 21],
     ['the poster', 11],
+    ['the small poster', 13],
     ['the fallback', 12],
   ])('marks the asset broken when %s is deleted', async (_case, fileId) => {
     const { remove, tables } = setup();
@@ -79,6 +93,7 @@ describe('media.delete listener', () => {
     ['the master', 10],
     ['the entry file of a retired variant', 30],
     ['another file of a retired variant', 31],
+    ['the small poster of a retired variant', 41],
     ['a file of no asset', 999],
   ])('writes nothing when %s is deleted', async (_case, fileId) => {
     const { remove, update } = setup();
