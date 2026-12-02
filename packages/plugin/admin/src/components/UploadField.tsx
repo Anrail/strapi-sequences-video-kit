@@ -4,7 +4,7 @@ import { useFetchClient } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
 
 import { UPLOADS_URL, errorMessage, uploadCompleteUrl, uploadPartUrl, uploadUrl } from '../api';
-import { uploadFile } from '../upload/client';
+import { uploadFile, waitStored } from '../upload/client';
 import type {
   OpenedUpload,
   UploadApi,
@@ -85,7 +85,7 @@ export const UploadField = ({ assetId, file: initial, onBusyChange, onDone }: Pr
     };
     let done = false;
     try {
-      await uploadFile({
+      const { uploadId } = await uploadFile({
         file: source,
         assetId,
         api,
@@ -96,6 +96,7 @@ export const UploadField = ({ assetId, file: initial, onBusyChange, onDone }: Pr
         onProgress: setProgress,
         signal: controller.signal,
       });
+      await waitStored({ status: api.status, uploadId });
       done = true;
     } catch (err) {
       if (!controller.signal.aborted) setError(errorMessage(err, t('upload.error')));

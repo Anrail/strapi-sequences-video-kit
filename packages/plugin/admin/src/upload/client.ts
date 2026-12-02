@@ -218,3 +218,32 @@ export const uploadFile = async ({
     signal?.removeEventListener('abort', forward);
   }
 };
+
+/**
+ * `POST /uploads/:id/complete` answers before the server has probed and stored the master
+ * (spec 10.3): resolves once the session is `done`, so that what is shown next has the new master.
+ */
+export const waitStored = async ({
+  status,
+  uploadId,
+  sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  intervalMs = 1000,
+  limitMs = 10 * 60 * 1000,
+}: {
+  status: UploadApi['status'];
+  uploadId: number;
+  sleep?: (ms: number) => Promise<void>;
+  intervalMs?: number;
+  limitMs?: number;
+}): Promise<void> => {
+  let state = '';
+  for (let waited = 0; waited < limitMs; waited += intervalMs) {
+    if (waited > 0) await sleep(intervalMs);
+    ({ status: state } = await status(uploadId));
+    if (state === 'done') return;
+    if (state === 'failed' || state === 'expired' || state === 'aborted') {
+      throw new Error(`upload is ${state}`);
+    }
+  }
+  throw new Error(`upload is still ${state}`);
+};

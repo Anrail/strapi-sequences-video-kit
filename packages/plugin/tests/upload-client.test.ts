@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   uploadFile,
+  waitStored,
   type UploadApi,
   type UploadOptions,
   type UploadProgress,
@@ -385,5 +386,36 @@ describe('uploadFile', () => {
 
     expect(progress.map((value) => value.sentBytes)).toEqual([0, 4, 8, 12, 16, 18]);
     expect(progress.map((value) => value.percent)).toEqual([0, 22, 44, 66, 88, 100]);
+  });
+});
+
+describe('waitStored', () => {
+  const states = (...statuses: string[]) => {
+    const queue = [...statuses];
+    return vi.fn<UploadApi['status']>(async () => openState([], queue.shift() ?? 'storing'));
+  };
+
+  it('resolves once the server has stored the master', async () => {
+    const status = states('assembled', 'storing', 'done');
+    const sleep = vi.fn(async () => {});
+    await waitStored({ status, uploadId: 7, sleep });
+    expect(status).toHaveBeenCalledTimes(3);
+    expect(status).toHaveBeenCalledWith(7);
+    expect(sleep).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['failed', 'expired', 'aborted'])('rejects when the session is %s', async (end) => {
+    const status = states('storing', end);
+    await expect(waitStored({ status, uploadId: 7, sleep: async () => {} })).rejects.toThrow(
+      `upload is ${end}`
+    );
+  });
+
+  it('gives up after the time limit', async () => {
+    const status = states();
+    await expect(
+      waitStored({ status, uploadId: 7, sleep: async () => {}, intervalMs: 1000, limitMs: 3000 })
+    ).rejects.toThrow('upload is still storing');
+    expect(status).toHaveBeenCalledTimes(3);
   });
 });
