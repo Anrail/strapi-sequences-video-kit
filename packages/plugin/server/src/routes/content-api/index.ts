@@ -10,6 +10,12 @@ export default {
     },
     {
       method: 'GET',
+      path: '/streams/:slug',
+      handler: 'stream.findOne',
+      config: { policies: [] },
+    },
+    {
+      method: 'GET',
       path: '/worker/hello',
       handler: 'worker.hello',
       config: { policies: [] },

@@ -590,6 +590,25 @@ describe('the end of a job', () => {
     );
   });
 
+  it('names the kind of the asset in the purge request of a stream', async () => {
+    const { runner, addJob, spawned, reaches, strapi } = setup();
+    addJob(1, {}, { slug: 'about', kind: 'stream' });
+    runner.start();
+    const child = await spawned();
+
+    await writeBundle(1);
+    child.exit(0);
+    await reaches(1, 'done');
+
+    await vi.waitFor(() =>
+      expect(strapi.eventHub.emit).toHaveBeenCalledWith('cloudflare-purge.content-changed', {
+        source: 'sequences-video-kit',
+        reason: 'stream.publish',
+        slug: 'about',
+      })
+    );
+  });
+
   it('finishes as partial when an output of the bundle failed', async () => {
     const { runner, addJob, spawned, job, asset, reaches } = setup();
     addJob(1);

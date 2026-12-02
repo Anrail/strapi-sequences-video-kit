@@ -24,7 +24,7 @@ const REPORT = {
   hasAudio: false,
   bytes: 10,
 };
-const VARIANTS = [{ outputId: 'webm-720', entryFileId: 70, fileIds: [70] }];
+const VARIANTS = [{ outputId: '720-h264', entryFileId: 70, fileIds: [70] }];
 
 let workDir: string;
 

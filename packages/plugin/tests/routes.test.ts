@@ -93,8 +93,19 @@ describe('content API routes', () => {
     expect(hasAction(route.handler)).toBe(true);
   });
 
+  it('exposes the stream route and does not disable auth', () => {
+    const route = (contentApiRoutes.routes as any[]).find(({ path }) => path === '/streams/:slug');
+    expect(route).toMatchObject({
+      method: 'GET',
+      path: '/streams/:slug',
+      handler: 'stream.findOne',
+    });
+    expect(route.config?.auth).not.toBe(false);
+    expect(hasAction(route.handler)).toBe(true);
+  });
+
   it('lists the eight worker routes with their handlers', () => {
-    expect(contentApiRoutes.routes).toHaveLength(1 + WORKER.length);
+    expect(contentApiRoutes.routes).toHaveLength(2 + WORKER.length);
     for (const [method, path, handler] of WORKER) {
       const route = (contentApiRoutes.routes as any[]).find((item) => item.path === path);
       expect(route).toMatchObject({ method, path, handler });

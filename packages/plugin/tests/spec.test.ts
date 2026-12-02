@@ -2,6 +2,7 @@ import { validateJobSpec } from 'sequences-video-kit-processor/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_SETTINGS, type Settings } from '../server/src/core/settings';
+import { signatureOf } from '../server/src/core/signature';
 import {
   buildJobSpec,
   desiredOutputs,
@@ -159,6 +160,69 @@ describe('desiredOutputs of a stream', () => {
   });
 });
 
+describe('desiredOutputs of a stream with overrides', () => {
+  const hls = (asset: Asset) => desiredOutputs(asset, makeSettings())[0] as any;
+
+  it('uses the chosen rungs ascending, with their CRF and the default maxrate', () => {
+    const asset: Asset = {
+      kind: 'stream',
+      overrides: { ladder: [{ height: 720, crf: 20 }, { height: 480 }] },
+    };
+
+    expect(hls(asset).ladder).toEqual([
+      { height: 480, crf: 26, maxrateKbps: 1200 },
+      { height: 720, crf: 20, maxrateKbps: 2800 },
+    ]);
+  });
+
+  it('takes the maxFps override and the small height of the settings', () => {
+    const settings = makeSettings();
+    settings.streamSmallHeight = 720;
+    const outputs = desiredOutputs({ kind: 'stream', overrides: { maxFps: 24 } }, settings);
+
+    expect(outputs[0]).toMatchObject({ small: 720, maxFps: 24 });
+  });
+
+  it('builds a spec the processor accepts', () => {
+    const asset: Asset = {
+      kind: 'stream',
+      probe: probe(1920),
+      common: { fps: 24 },
+      overrides: { ladder: [{ height: 480, crf: 30 }], maxFps: 24, audio: true, posterTime: 1 },
+    };
+    const spec = buildJobSpec({
+      asset,
+      jobId: 1,
+      outputs: desiredOutputs(asset, makeSettings()),
+      limits: { threads: 1, nice: 10 },
+    });
+
+    expect(validateJobSpec(spec)).toMatchObject({ ok: true });
+  });
+});
+
+describe('the signature of an hls output', () => {
+  const sign = (asset: Asset) =>
+    signatureOf(desiredOutputs(asset, makeSettings())[0], asset.common);
+  const base: Asset = { kind: 'stream', common: { fps: 30 } };
+
+  it.each([
+    ['the ladder', { overrides: { ladder: [{ height: 480 }] } }],
+    ['a rung CRF', { overrides: { ladder: [{ height: 480, crf: 20 }] } }],
+    ['audio', { overrides: { audio: true } }],
+    ['maxFps', { overrides: { maxFps: 24 } }],
+    ['the frame rate', { common: { fps: 24 } }],
+  ])('follows %s', (_name, patch) => {
+    expect(sign({ ...base, ...patch })).not.toBe(sign(base));
+  });
+
+  it('ignores mode and the order of the chosen rungs', () => {
+    const two = { overrides: { ladder: [{ height: 480 }, { height: 720 }] } };
+    const swapped = { overrides: { ladder: [{ height: 720 }, { height: 480 }], mode: 'player' } };
+    expect(sign({ ...base, ...swapped })).toBe(sign({ ...base, ...two }));
+  });
+});
+
 describe('buildJobSpec', () => {
   it('builds a spec the processor accepts', () => {
     const asset = sequence();
@@ -235,23 +299,32 @@ describe('sequenceFpsOf', () => {
     expect(sequenceFpsOf(stream, settings)).toBe(20);
   });
 
+  it('applies the maxFps override of a stream before streamMaxFps', () => {
+    const stream: Asset = { kind: 'stream', probe: fpsProbe(60), overrides: { maxFps: 24 } };
+    expect(sequenceFpsOf(stream, makeSettings())).toBe(24);
+    expect(sequenceFpsOf({ ...stream, probe: fpsProbe(20) }, makeSettings())).toBe(20);
+  });
+
   it('is undefined without a probe', () => {
     expect(sequenceFpsOf(sequence({ probe: null }), makeSettings())).toBeUndefined();
   });
 });
 
 describe('isFpsLocked', () => {
-  const variant = (outputId: string, retiredAt?: string) => ({
+  const variant = (outputId: string, retiredAt?: string, type?: string) => ({
     outputId,
     signature: 's',
     retiredAt,
+    ...(type && { output: { id: outputId, type } as any }),
   });
 
   it.each([
     ['no variants', [], false],
     ['a poster and a fallback only', [variant('poster'), variant('fallback')], false],
     ['a live sequence variant', [variant('720-h264')], true],
-    ['a live stream variant', [variant('hls')], true],
+    ['a live stream variant', [variant('hls')], false],
+    ['a live af variant that records its output', [variant('x', undefined, 'af')], true],
+    ['a live hls variant that records its output', [variant('hls', undefined, 'hls')], false],
     ['only retired ones', [variant('720-h264', '2026-01-01')], false],
   ])('is decided by %s', (_name, variants, locked) => {
     expect(isFpsLocked(sequence({ variants }))).toBe(locked);

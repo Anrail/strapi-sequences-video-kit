@@ -1,6 +1,7 @@
 import {
   PROTOCOL,
   type AfOutput,
+  type HlsOutput,
   type JobSpec,
   type Output,
   type Probe,
@@ -37,6 +38,10 @@ export interface Asset {
     gop?: Record<string, number>;
     chunkBytes?: number;
     fallback?: { enabled?: boolean; maxWidth?: number };
+    /** Stream only: the rungs this asset uses, by height of `settings.streamLadder`. */
+    ladder?: { height: number; crf?: number }[];
+    /** Stream only: integer 1-60, replaces `streamMaxFps`. */
+    maxFps?: number;
     audio?: boolean;
     mode?: string;
   } | null;
@@ -44,6 +49,21 @@ export interface Asset {
 }
 
 const CODECS = ['h264', 'h265'] as const;
+
+/** The rungs of a stream, ascending: the chosen heights of the ladder, each with its own CRF. */
+const streamRungs = (asset: Asset, settings: Settings): HlsOutput['ladder'] => {
+  const chosen = asset.overrides?.ladder;
+  const rungs = settings.streamLadder
+    .filter((rung) => !chosen || chosen.some((item) => item.height === rung.height))
+    .map((rung) => ({
+      height: rung.height,
+      crf: chosen?.find((item) => item.height === rung.height)?.crf ?? rung.crf,
+      maxrateKbps: rung.maxrateKbps,
+    }));
+  // Every chosen height left the settings: the job still needs a rung.
+  const fitting = rungs.length ? rungs : settings.streamLadder;
+  return [...fitting].sort((a, b) => a.height - b.height);
+};
 
 const sequenceOutputs = (asset: Asset, settings: Settings): AfOutput[] => {
   const { presetIds, overrides, probe } = asset;
@@ -89,10 +109,10 @@ export const desiredOutputs = (asset: Asset, settings: Settings): Output[] => {
     const hls: Output = {
       id: 'hls',
       type: 'hls',
-      ladder: settings.streamLadder,
+      ladder: streamRungs(asset, settings),
       small: settings.streamSmallHeight,
       audio: overrides?.audio ?? false,
-      maxFps: settings.streamMaxFps,
+      maxFps: overrides?.maxFps ?? settings.streamMaxFps,
     };
     return [hls, poster];
   }
@@ -113,21 +133,27 @@ export const desiredOutputs = (asset: Asset, settings: Settings): Output[] => {
 
 /**
  * The frame rate a sequence is re-timed to: the master's, capped by the asset's override or the
- * default (a stream: by `streamMaxFps`). Undefined until the master is probed.
+ * default (a stream: by `maxFps` or `streamMaxFps`). Undefined until the master is probed.
  */
 export const sequenceFpsOf = (asset: Asset, settings: Settings): number | undefined => {
   const { probe, overrides } = asset;
   if (!probe) return undefined;
   const cap =
-    asset.kind === 'stream' ? settings.streamMaxFps : (overrides?.fps ?? settings.sequenceFps);
+    asset.kind === 'stream'
+      ? (overrides?.maxFps ?? settings.streamMaxFps)
+      : (overrides?.fps ?? settings.sequenceFps);
   return Math.min(probe.fps, cap);
 };
 
-/** Whether a live sequence or stream variant fixes the frame rate (D22). */
+/**
+ * Whether a live sequence variant fixes the frame rate (D22). A stream never does: HLS has no
+ * frame-count contract with the frontend.
+ */
 export const isFpsLocked = (asset: Asset): boolean =>
   (asset.variants ?? []).some(
     (variant) =>
-      !variant.retiredAt && variant.outputId !== 'poster' && variant.outputId !== 'fallback'
+      !variant.retiredAt &&
+      (variant.output ? variant.output.type === 'af' : /-h26[45]$/.test(variant.outputId))
   );
 
 export interface JobSpecInput {

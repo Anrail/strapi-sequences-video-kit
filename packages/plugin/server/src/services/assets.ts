@@ -15,7 +15,7 @@ import {
 } from '../constants';
 import { asset as assetType } from '../content-types/asset';
 import { processorEnv, runProcessor, type ExecFile } from '../core/exec';
-import { requestPurge } from '../core/purge-request';
+import { purgeReason, requestPurge } from '../core/purge-request';
 import type { Settings } from '../core/settings';
 import { diffVariants } from '../core/signature';
 import { isValidSlug, slugify, uniqueSlug } from '../core/slug';
@@ -139,9 +139,10 @@ const checkTitle = (title: unknown): string => {
   return title;
 };
 
-const checkPresetIds = (presetIds: unknown, settings: Settings): string[] | null => {
+const checkPresetIds = (presetIds: unknown, settings: Settings, kind: Kind): string[] | null => {
   // Back to the default presets.
   if (presetIds === null) return null;
+  if (kind === 'stream') throw badRequest('presetIds applies to sequences only');
   if (!Array.isArray(presetIds) || !presetIds.every((id) => typeof id === 'string')) {
     throw badRequest('presetIds must be an array of strings');
   }
@@ -170,6 +171,30 @@ const checkPresetMap = (value: unknown, name: string, settings: Settings) => {
   return value;
 };
 
+const SEQUENCE_ONLY = ['fps', 'codecs', 'gop', 'chunkBytes', 'fallback', 'crf'];
+const STREAM_ONLY = ['ladder', 'maxFps', 'mode', 'audio'];
+
+/** The rungs of a stream: unique heights of the settings ladder, a CRF to replace the default. */
+const checkLadder = (ladder: unknown, settings: Settings): void => {
+  if (!Array.isArray(ladder) || ladder.length < 1) {
+    throw badRequest('overrides.ladder must be an array of at least one rung');
+  }
+  const known = settings.streamLadder.map((rung) => rung.height);
+  const seen = new Set<unknown>();
+  ladder.forEach((rung: unknown, index) => {
+    const at = `overrides.ladder[${index}]`;
+    if (!isObject(rung)) throw badRequest(`${at} must be an object`);
+    if (!known.includes(rung.height as number)) {
+      throw badRequest(`${at}.height must be one of ${known.join(', ')}`);
+    }
+    if (seen.has(rung.height)) throw badRequest(`${at}.height duplicates ${rung.height}`);
+    seen.add(rung.height);
+    if (rung.crf !== undefined && !isCrf(rung.crf)) {
+      throw badRequest(`${at}.crf must be an integer from 0 to 51`);
+    }
+  });
+};
+
 /** A sequence must keep at least one sequence output (D22). */
 const checkHasOutput = (
   overrides: Asset['overrides'],
@@ -194,6 +219,16 @@ const checkOverrides = (
   if (overrides === undefined) return undefined;
   if (!isObject(overrides)) throw badRequest('overrides must be an object');
   const { crf, posterTime, audio, mode, fps, codecs, gop, chunkBytes, fallback } = overrides;
+  const { ladder, maxFps } = overrides;
+  // A key of the other kind would sit in the row unused: refuse it.
+  const foreign = kind === 'stream' ? SEQUENCE_ONLY : STREAM_ONLY;
+  for (const key of foreign) {
+    if (overrides[key] !== undefined) {
+      throw badRequest(
+        `overrides.${key} applies to ${kind === 'stream' ? 'sequences' : 'streams'} only`
+      );
+    }
+  }
   if (crf !== undefined) {
     if (!isObject(crf)) throw badRequest('overrides.crf must be an object');
     for (const [outputId, value] of Object.entries(crf)) {
@@ -209,9 +244,13 @@ const checkOverrides = (
   if (audio !== undefined && typeof audio !== 'boolean') {
     throw badRequest('overrides.audio must be a boolean');
   }
-  if (mode !== undefined && typeof mode !== 'string') {
-    throw badRequest('overrides.mode must be a string');
+  if (mode !== undefined && mode !== 'background' && mode !== 'player') {
+    throw badRequest('overrides.mode must be background or player');
   }
+  if (maxFps !== undefined && !isInt(maxFps, 1, 60)) {
+    throw badRequest('overrides.maxFps must be an integer from 1 to 60');
+  }
+  if (ladder !== undefined) checkLadder(ladder, settings);
   if (fps !== undefined && !isInt(fps, 1, 60)) {
     throw badRequest('overrides.fps must be an integer from 1 to 60');
   }
@@ -616,7 +655,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
     } finally {
       pruning.delete(asset.id);
     }
-    await requestPurge(strapi, 'sequence.prune', asset.slug);
+    await requestPurge(strapi, purgeReason(asset.kind, 'prune'), asset.slug);
     return obsolete;
   };
 
@@ -722,7 +761,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       const title = checkTitle(input.title);
       const current = await settings();
       const presetIds =
-        input.presetIds === undefined ? undefined : checkPresetIds(input.presetIds, current);
+        input.presetIds === undefined ? undefined : checkPresetIds(input.presetIds, current, kind);
       const overrides = checkOverrides(input.overrides, { settings: current, kind, presetIds });
       if (input.slug !== undefined) {
         if (!isValidSlug(input.slug)) throw badRequest(SLUG_RULE);
@@ -914,13 +953,22 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         ...diffOf(asset, current),
         fpsLocked: locked,
         fps,
-        frames: asset.probe && fps ? Math.round(asset.probe.duration * fps) : null,
+        // A stream has no frame count: HLS plays by time.
+        frames:
+          asset.kind !== 'stream' && asset.probe && fps
+            ? Math.round(asset.probe.duration * fps)
+            : null,
         // What the form of the overrides shows as placeholders.
         defaults: {
           fps: current.sequenceFps,
           chunkBytes: current.chunkBytes,
           fallback: current.fallback,
           presets: current.sequencePresets,
+          stream: {
+            ladder: current.streamLadder,
+            smallHeight: current.streamSmallHeight,
+            maxFps: current.streamMaxFps,
+          },
         },
         // Without the row of its file the asset cannot be encoded again.
         noMaster: sourceUrl === null,
@@ -951,7 +999,9 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       }
       const current = await settings();
       const presetIds =
-        input.presetIds === undefined ? undefined : checkPresetIds(input.presetIds, current);
+        input.presetIds === undefined
+          ? undefined
+          : checkPresetIds(input.presetIds, current, asset.kind);
       // Either one decides the outputs, and the other stays as it is stored.
       const merged = { presetIds: presetIds === undefined ? asset.presetIds : presetIds };
       const options = { settings: current, kind: asset.kind, ...merged };
@@ -965,7 +1015,9 @@ const assets = ({ strapi, execFile }: Dependencies) => {
         ...(presetIds !== undefined && { presetIds }),
         ...(input.overrides !== undefined && { overrides }),
       };
-      if (input.overrides !== undefined && overrides?.fps !== asset.overrides?.fps) {
+      // What sets the frame rate: `fps` of a sequence, `maxFps` of a stream.
+      const rate = asset.kind === 'stream' ? 'maxFps' : 'fps';
+      if (input.overrides !== undefined && overrides?.[rate] !== asset.overrides?.[rate]) {
         if (isFpsLocked(asset)) {
           throw conflict(
             `the frame rate is locked: asset ${asset.id} has published variants; ` +
@@ -983,7 +1035,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       const updated = (await rows().update({ where: { id: asset.id }, data })) as AssetRow;
       // The title is part of what the content API returns.
       if (data.title !== undefined && data.title !== asset.title) {
-        await requestPurge(strapi, 'sequence.update', asset.slug);
+        await requestPurge(strapi, purgeReason(asset.kind, 'update'), asset.slug);
       }
       return updated;
     },
@@ -1023,7 +1075,7 @@ const assets = ({ strapi, execFile }: Dependencies) => {
       } finally {
         deleting.delete(asset.id);
       }
-      await requestPurge(strapi, 'sequence.delete', asset.slug);
+      await requestPurge(strapi, purgeReason(asset.kind, 'delete'), asset.slug);
     },
   };
 };

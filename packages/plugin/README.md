@@ -3,7 +3,7 @@
 A Strapi 5 plugin that turns an uploaded master video into a scroll sequence (ActiveFrame): chunked
 resumable upload in the admin, encoding with ffmpeg on your server, files stored by the project's
 upload provider, and a content API that a frontend reads by slug.
-Streaming (HLS) is not in this version, and only the `server` processor mode works.
+Streaming (HLS) publishing and its content API are in; the admin has no Streaming tab yet.
 
 ## Requirements
 
@@ -28,8 +28,45 @@ export default ({ env }) => ({
 ```
 
 Raise the upload plugin's `sizeLimit` (default 1 GB) if masters are larger, rebuild the admin
-(`pnpm build`) and restart Strapi. Grant `sequence.findOne` to the Public role or to the frontend's
-API token.
+(`pnpm build`) and restart Strapi. Grant `sequence.findOne` and `stream.findOne` to the Public role
+or to the frontend's API token.
+
+## Streams (HLS)
+
+`GET /api/sequences-video-kit/streams/:slug` answers the neutral shape of a self-hosted stream,
+with absolute URLs:
+
+```json
+{
+  "hlsUrl": "https://cdn.example/1/2/master_x.m3u8",
+  "hlsUrlSmall": "https://cdn.example/1/2/master-small_x.m3u8",
+  "posterUrl": "https://cdn.example/1/2/poster_x.jpg",
+  "aspectRatio": "16 / 9",
+  "mode": "background",
+  "duration": 6,
+  "title": "Showreel"
+}
+```
+
+`hlsUrlSmall` is `hlsUrl` when there is no small master, and `posterUrl` is `null` without a poster.
+`aspectRatio` is the master's width / height, reduced. The answer is 404 for an unknown slug, a
+sequence, or a stream that has no published ladder yet. The route needs the action `stream.findOne`
+(Settings > Users & Permissions > Roles > Public, or a token).
+
+Per-asset settings of a stream (`overrides`, all optional, absent = the default of the plugin's
+Settings):
+
+- `ladder`: `[{ "height": 720, "crf": 22 }]` — the rungs this asset uses: each `height` is one of the
+  default ladder, unique, at least one; `crf` (0-51) replaces that rung's default. The maximum
+  bitrate always comes from the Settings.
+- `maxFps`: integer 1-60, replaces the default maximum frame rate.
+- `mode`: `background` (default) or `player`, returned as is for the frontend to choose how to play.
+- `audio`: keep the audio track (default off).
+- `posterTime`: second of the poster frame.
+
+Changing one of them marks the stream as outdated; nothing is encoded until Start. `fps`, `codecs`,
+`gop`, `chunkBytes`, `fallback` and `crf` belong to sequences and are refused for a stream, as the
+stream keys are for a sequence.
 
 ## Running jobs on a developer machine (`local-cli`)
 

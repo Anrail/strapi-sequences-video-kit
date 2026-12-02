@@ -538,6 +538,7 @@ describe('get', () => {
       chunkBytes: 1048576,
       fallback: { maxWidth: 720, crf: 26 },
       presets: context.settings.sequencePresets,
+      stream: { ladder: DEFAULT_SETTINGS.streamLadder, smallHeight: 480, maxFps: 30 },
     });
 
     context.settings.sequenceFps = 20;

@@ -404,8 +404,6 @@ const VALID_JOB_INPUT = {
   overrides: {
     crf: { '720-h264': 0, fallback: 51 },
     posterTime: 0,
-    audio: false,
-    mode: 'background',
   },
 };
 

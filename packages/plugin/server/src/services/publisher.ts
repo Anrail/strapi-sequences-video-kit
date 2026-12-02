@@ -34,6 +34,9 @@ const ENTRY_ROLES: Record<Output['type'], FileRole> = {
 const FOLDER_TYPES: Output['type'][] = ['af', 'hls'];
 /** The asset field that points at the file of a single-file output. */
 const FILE_FIELDS = { poster: 'posterFileId', mp4: 'fallbackFileId' } as const;
+/** The names of the two masters of an `hls` output (spec 5): the entry and the small one. */
+const HLS_MASTER = 'master.m3u8';
+const HLS_MASTER_SMALL = 'master-small.m3u8';
 /** Upload order (spec 9.2): a file comes after every file it names. Other roles are leaves. */
 const UPLOAD_RANKS: Partial<Record<FileRole, number>> = {
   'af-manifest': 1,
@@ -45,6 +48,8 @@ interface PublishedVariant extends Variant {
   rev: number;
   folderId: number;
   entryFileId: number;
+  /** An `hls` output only: `master-small.m3u8`. */
+  smallEntryFileId?: number;
   fileIds: number[];
   meta: NonNullable<BundleOutput['meta']>;
   bytes: number;
@@ -250,8 +255,15 @@ const publisher = ({ strapi }: { strapi: Core.Strapi }) => {
     if (hasSwitched(await findAsset(assetId), specOutput, job.startedAt)) return;
     const files = output.files ?? [];
     const entryRole = ENTRY_ROLES[specOutput.type];
-    const entry = files.find((file) => file.role === entryRole);
-    if (!entry) throw new Error(`the output has no ${entryRole} file`);
+    const isHls = specOutput.type === 'hls';
+    const entry = files.find(
+      (file) => file.role === entryRole && (!isHls || file.name === HLS_MASTER)
+    );
+    if (!entry) throw new Error(`the output has no ${isHls ? HLS_MASTER : entryRole} file`);
+    const smallEntry = isHls
+      ? files.find((file) => file.role === entryRole && file.name === HLS_MASTER_SMALL)
+      : undefined;
+    if (isHls && !smallEntry) throw new Error(`the output has no ${HLS_MASTER_SMALL} file`);
     const sourceDir = join(bundleDir, output.id);
     await verifyFiles(sourceDir, files);
 
@@ -280,6 +292,7 @@ const publisher = ({ strapi }: { strapi: Core.Strapi }) => {
         rev,
         folderId,
         entryFileId: ids.get(entry.name) as number,
+        ...(smallEntry && { smallEntryFileId: ids.get(smallEntry.name) as number }),
         fileIds: uploaded.map((file) => file.id),
         meta: output.meta ?? {},
         bytes,

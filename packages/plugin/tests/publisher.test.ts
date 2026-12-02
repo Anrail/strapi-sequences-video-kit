@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ASSET_UID } from '../server/src/constants';
 import { signatureOf } from '../server/src/core/signature';
 import sequenceController from '../server/src/controllers/sequence';
+import streamController from '../server/src/controllers/stream';
 import services from '../server/src/services';
 import cleanupService from '../server/src/services/cleanup';
 import publisherService from '../server/src/services/publisher';
@@ -781,4 +782,179 @@ describe('a job recovered while publishing', () => {
       expect(tables.files.filter((file) => file.folder === folder.id)).toEqual([]);
     }
   );
+});
+
+const HLS: Output = {
+  id: 'hls',
+  type: 'hls',
+  ladder: [
+    { height: 480, crf: 26, maxrateKbps: 1200 },
+    { height: 720, crf: 24, maxrateKbps: 2800 },
+  ],
+  small: 480,
+  audio: false,
+  maxFps: 30,
+};
+
+const playlistOf = (height: number) =>
+  [
+    '#EXTM3U',
+    '#EXT-X-VERSION:7',
+    `#EXT-X-MAP:URI="v${height}.mp4",BYTERANGE="800@0"`,
+    '#EXTINF:2.0,',
+    '#EXT-X-BYTERANGE:1000@800',
+    `v${height}.mp4`,
+    '#EXT-X-ENDLIST',
+    '',
+  ].join('\n');
+
+const masterOf = (...heights: number[]) =>
+  [
+    '#EXTM3U',
+    ...heights.flatMap((height) => [
+      `#EXT-X-STREAM-INF:BANDWIDTH=${height * 1000},RESOLUTION=${height}x${height}`,
+      `v${height}.m3u8`,
+    ]),
+    '',
+  ].join('\n');
+
+/** Shaped like the processor's: masters first, so that the upload order cannot be the bundle's. */
+const hlsOutput = async (): Promise<BundleOutput> => ({
+  id: 'hls',
+  type: 'hls',
+  status: 'ok',
+  meta: { width: 1280, height: 720, fps: 30, codec: 'avc1', bytes: 5, duration: 2, rungs: 2 },
+  files: [
+    await put('hls', 'master-small.m3u8', 'hls-master', masterOf(480), ['v480.m3u8']),
+    await put('hls', 'master.m3u8', 'hls-master', masterOf(480, 720), ['v480.m3u8', 'v720.m3u8']),
+    await put('hls', 'v480.m3u8', 'hls-playlist', playlistOf(480), ['v480.mp4']),
+    await put('hls', 'v720.m3u8', 'hls-playlist', playlistOf(720), ['v720.mp4']),
+    await put('hls', 'v480.mp4', 'media', 'media-480'),
+    await put('hls', 'v720.mp4', 'media', 'media-720'),
+  ],
+});
+
+const streamSetup = () => {
+  const context = setup();
+  Object.assign(context.asset(), { kind: 'stream', variants: null, slug: 'reel' });
+  context.job.spec = { ...context.job.spec, kind: 'stream', outputs: [HLS] } as JobSpec;
+  return context;
+};
+
+describe('publisher of an hls output', () => {
+  it('uploads media, then playlists, then the masters, in one revision folder', async () => {
+    const { publish, uploads, media } = streamSetup();
+
+    await expect(publish(bundleOf(await hlsOutput()))).resolves.toEqual({
+      published: ['hls'],
+      failed: [],
+    });
+
+    expect(media.folder.create).toHaveBeenCalledTimes(1);
+    expect(media.folder.create).toHaveBeenCalledWith({ name: 'hls.r1', parent: ASSET_FOLDER });
+    const folder = await media.folder.create.mock.results[0].value;
+    expect(uploads.map((upload) => upload.folder)).toEqual(Array(6).fill(folder.id));
+    expect(
+      uploads
+        .map((upload) => upload.name)
+        .slice(0, 2)
+        .sort()
+    ).toEqual(['v480.mp4', 'v720.mp4']);
+    expect(
+      uploads
+        .map((upload) => upload.name)
+        .slice(2, 4)
+        .sort()
+    ).toEqual(['v480.m3u8', 'v720.m3u8']);
+    expect(
+      uploads
+        .map((upload) => upload.name)
+        .slice(4)
+        .sort()
+    ).toEqual(['master-small.m3u8', 'master.m3u8']);
+  });
+
+  it('stores playlists and masters that name only files of the same revision folder', async () => {
+    const { publish, uploads } = streamSetup();
+
+    await publish(bundleOf(await hlsOutput()));
+
+    const stored = new Set(uploads.map((upload) => upload.row.url.split('/').pop()));
+    const texts = uploads.filter((upload) => upload.name.endsWith('.m3u8'));
+    expect(texts).toHaveLength(4);
+    for (const { content } of texts) {
+      const names = [...content.matchAll(/^[^#\s].*$/gm)].map((match) => match[0]);
+      names.push(...[...content.matchAll(/URI="([^"]*)"/g)].map((match) => match[1]));
+      expect(names.length).toBeGreaterThan(0);
+      for (const name of names) {
+        expect(stored.has(name)).toBe(true);
+        expect(name).not.toMatch(/[/\\]/);
+        expect(name).not.toMatch(/^v\d+\.(mp4|m3u8)$/);
+      }
+    }
+    // The stored master names the stored playlists, which name the stored media.
+    const byName = (name: string) => uploads.find((upload) => upload.name === name)!;
+    const stem = (name: string) => byName(name).row.url.split('/').pop();
+    expect(byName('master.m3u8').content).toContain(stem('v720.m3u8'));
+    expect(byName('v720.m3u8').content).toContain(stem('v720.mp4'));
+  });
+
+  it('records the master as the entry and the small master next to it', async () => {
+    const { publish, uploads, variantOf } = streamSetup();
+
+    await publish(bundleOf(await hlsOutput()));
+
+    const idOf = (name: string) => uploads.find((upload) => upload.name === name)!.row.id;
+    expect(variantOf('hls', 1)).toMatchObject({
+      entryFileId: idOf('master.m3u8'),
+      smallEntryFileId: idOf('master-small.m3u8'),
+      fileIds: uploads.map((upload) => upload.row.id),
+      signature: signatureOf(HLS, { fps: 30 }),
+      output: HLS,
+    });
+  });
+
+  it('fails an hls output without master-small.m3u8 and stores nothing', async () => {
+    const { publish, media, asset } = streamSetup();
+    const output = await hlsOutput();
+    output.files = output.files!.filter((file) => file.name !== 'master-small.m3u8');
+
+    const result = await publish(bundleOf(output));
+
+    expect(result.published).toEqual([]);
+    expect(result.failed).toEqual([{ id: 'hls', error: expect.stringContaining('master-small') }]);
+    expect(media.upload.upload).not.toHaveBeenCalled();
+    expect(asset().variants).toBeNull();
+  });
+
+  it('retires the old revision and keeps its files', async () => {
+    const { publish, asset, media, variantOf } = streamSetup();
+
+    await publish(bundleOf(await hlsOutput()));
+    await promises.rm(bundleDir, { recursive: true, force: true });
+    await publish(bundleOf(await hlsOutput()));
+
+    expect(media.folder.create).toHaveBeenLastCalledWith({ name: 'hls.r2', parent: ASSET_FOLDER });
+    expect(variantOf('hls', 1).retiredAt).toEqual(expect.any(String));
+    expect(liveRevs(asset(), 'hls')).toEqual([2]);
+    expect(media.upload.remove).not.toHaveBeenCalled();
+    expect(media.folder.deleteByIds).not.toHaveBeenCalled();
+  });
+
+  it('answers the stream endpoint with the stored masters', async () => {
+    const { publish, strapi, uploads, asset } = streamSetup();
+    asset().probe = { width: 1280, height: 720, fps: 30, duration: 2, frames: 60, hasAudio: false };
+    asset().title = 'Reel';
+    await publish(bundleOf(await hlsOutput()));
+
+    const ctx = { params: { slug: 'reel' }, status: 404, body: undefined as any };
+    await streamController({ strapi }).findOne(ctx);
+
+    const urlOf = (name: string) => uploads.find((upload) => upload.name === name)!.row.url;
+    expect(ctx.body).toMatchObject({
+      hlsUrl: urlOf('master.m3u8'),
+      hlsUrlSmall: urlOf('master-small.m3u8'),
+      aspectRatio: '16 / 9',
+    });
+  });
 });
