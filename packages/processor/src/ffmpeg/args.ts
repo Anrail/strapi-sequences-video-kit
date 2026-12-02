@@ -166,3 +166,87 @@ export const shouldSkip = (output: Output, source: Size, siblings: Output[]): bo
       (other.maxWidth === output.maxWidth && other.id < output.id)
   );
 };
+
+export interface HlsRung {
+  height: number;
+  crf: number;
+  maxrateKbps: number;
+}
+
+/**
+ * One rung of an HLS ladder (spec section 5). `fps` is the output rate, `sourceFps` the input
+ * rate: `-r` is set only when the source is faster. `audio` is `output.audio && source.hasAudio`.
+ * A new output type does not need a RECIPE_VERSION bump.
+ */
+export const hlsRungArgs = ({
+  input,
+  rung,
+  fps,
+  sourceFps,
+  audio,
+  threads,
+  playlist,
+}: {
+  input: string;
+  rung: HlsRung;
+  fps: number;
+  sourceFps: number;
+  audio: boolean;
+  threads: number;
+  playlist: string;
+}): string[] => {
+  const gop = String(Math.round(2 * fps));
+  return [
+    '-i',
+    input,
+    '-vf',
+    `scale=-2:${rung.height}`,
+    '-c:v',
+    'libx264',
+    '-profile:v',
+    'high',
+    '-preset',
+    'medium',
+    '-crf',
+    String(rung.crf),
+    '-maxrate',
+    `${rung.maxrateKbps}k`,
+    '-bufsize',
+    `${2 * rung.maxrateKbps}k`,
+    '-pix_fmt',
+    'yuv420p',
+    '-g',
+    gop,
+    '-keyint_min',
+    gop,
+    '-sc_threshold',
+    '0',
+    '-map_metadata',
+    '-1',
+    ...threadArgs(threads),
+    ...(sourceFps > fps ? rateArgs(fps) : []),
+    ...(audio ? ['-c:a', 'aac', '-b:a', '128k', '-ac', '2'] : ['-an']),
+    '-f',
+    'hls',
+    '-hls_time',
+    '4',
+    '-hls_playlist_type',
+    'vod',
+    '-hls_segment_type',
+    'fmp4',
+    '-hls_flags',
+    'single_file',
+    '-y',
+    playlist,
+  ];
+};
+
+/** The rungs to produce: ascending, none taller than the source, the smallest always kept. */
+export const hlsRungs = <T extends { height: number }>(ladder: T[], sourceHeight: number): T[] => {
+  const sorted = [...ladder].sort((a, b) => a.height - b.height);
+  const kept = sorted.filter((rung) => rung.height <= sourceHeight);
+  if (kept.length === 0 && sorted[0]) {
+    kept.push({ ...sorted[0], height: Math.floor(sourceHeight / 2) * 2 });
+  }
+  return kept.filter((rung, i) => kept.findIndex((other) => other.height === rung.height) === i);
+};

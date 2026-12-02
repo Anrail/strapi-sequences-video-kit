@@ -289,8 +289,18 @@ describe('encodeJob', () => {
     expect(events().at(-1)).toMatchObject({ event: 'done', status: 'partial' });
   });
 
-  it('fails an hls output as not supported', async () => {
+  it('fails an hls output whose ffmpeg run fails and removes its folder', async () => {
     const result = await encode({
+      run: async (options) => {
+        await fakeRun(options);
+        if (options.args.includes('hls')) {
+          throw new FfmpegError('ffmpeg exited with code 1', {
+            retryable: true,
+            code: 1,
+            stderrTail: '',
+          });
+        }
+      },
       spec: {
         ...SPEC,
         kind: 'stream',
@@ -313,8 +323,9 @@ describe('encodeJob', () => {
       id: 'hls',
       type: 'hls',
       status: 'failed',
-      reason: 'hls outputs are not supported by this processor version',
+      reason: 'ffmpeg exited with code 1',
     });
+    expect(existsSync(join(outDir, 'hls'))).toBe(false);
   });
 
   it('emits error and writes no bundle when every output fails', async () => {

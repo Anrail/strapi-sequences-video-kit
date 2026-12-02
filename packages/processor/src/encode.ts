@@ -12,6 +12,7 @@ import { silentEmitter, type Emit } from './events';
 import { mp4Args, posterArgs, shouldSkip } from './ffmpeg/args';
 import { probe as probeFile, type ProbeResult } from './ffmpeg/probe';
 import { runFfmpeg } from './ffmpeg/run';
+import { encodeHls } from './hls/encode';
 import {
   PROTOCOL,
   type Bundle,
@@ -175,7 +176,18 @@ export const encodeJob = async ({
           mp4Args({ input, output, fps, threads, file })
         );
       case 'hls':
-        throw new Error('hls outputs are not supported by this processor version');
+        return encodeHls({
+          input,
+          output,
+          source,
+          threads,
+          nice,
+          outDir,
+          bin: tools.ffmpeg,
+          signal,
+          onProgress: progress,
+          run,
+        });
     }
   };
 
