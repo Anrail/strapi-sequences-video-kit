@@ -63,8 +63,8 @@ Playing it on the front:
   imported only when the video nears the viewport.
 - `new Hls({ autoStartLoad: false, capLevelToPlayerSize: true })`, then `startLoad()` when it
   should play: hls.js ignores `preload="none"`.
-- Background mode (`muted loop playsinline autoplay`, no controls): `maxBufferLength: 4,
-  maxMaxBufferLength: 6`, so a looped video does not download ahead. Player mode: controls,
+- Background mode (`muted loop playsinline autoplay`, no controls): `maxBufferLength: 2,
+  maxMaxBufferLength: 4` (one 2-second segment ahead), so a looped video does not download ahead. Player mode: controls,
   `preload="none"`, `startLoad()` on the first `play`.
 - Below 768 px of viewport use `hlsUrlSmall` and `posterUrlSmall` (a `<picture>` `<source
   media="(max-width: 767px)">` picks the poster before any script runs).
