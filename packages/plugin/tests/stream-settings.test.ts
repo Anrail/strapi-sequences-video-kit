@@ -202,6 +202,7 @@ describe('start encoding a stream', () => {
         small: 480,
         audio: true,
         maxFps: 24,
+        segmentSeconds: 2,
       },
       { id: 'poster', type: 'poster', time: 0, maxWidth: 1920, smallWidth: 854, quality: 80 },
     ]);

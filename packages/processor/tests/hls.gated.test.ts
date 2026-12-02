@@ -1,13 +1,16 @@
 /** Needs a real ffmpeg: run with `SVK_FFMPEG=<path to ffmpeg>`. */
+import { execFile } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { encodeJob } from '../src/encode';
 import { probe } from '../src/ffmpeg/probe';
 import { runFfmpeg } from '../src/ffmpeg/run';
-import { parseMediaPlaylist } from '../src/hls/playlist';
+import { bandwidth, parseMediaPlaylist } from '../src/hls/playlist';
 import { validateBundle, type JobSpec } from '../src/protocol';
 
+const execFileAsync = promisify(execFile);
 const TMP = join(__dirname, '..', '.tmp');
 
 const spec = (audio: boolean): JobSpec => ({
@@ -27,6 +30,7 @@ const spec = (audio: boolean): JobSpec => ({
       small: 480,
       audio,
       maxFps: 30,
+      segmentSeconds: 2,
     },
     { id: 'poster', type: 'poster', maxWidth: 1920, smallWidth: 854, quality: 80 },
   ],
@@ -46,9 +50,9 @@ describe.skipIf(!process.env.SVK_FFMPEG)('hls output', () => {
       args: [
         '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30',
         '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100',
-        '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-y', source,
+        '-t', '6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-y', source,
       ], // prettier-ignore
-      totalFrames: 90,
+      totalFrames: 180,
     });
   }, 120_000);
 
@@ -129,6 +133,49 @@ describe.skipIf(!process.env.SVK_FFMPEG)('hls output', () => {
 
     await rm(join(TMP, 'hls-sample'), { recursive: true, force: true });
     await cp(outDir, join(TMP, 'hls-sample'), { recursive: true });
+  }, 180_000);
+
+  it('cuts three segments of two seconds per rung, each starting on a keyframe', async () => {
+    const { folder, stream } = await run(false);
+    expect(stream.status).toBe('ok');
+    const ffprobe = process.env.SVK_FFPROBE ?? 'ffprobe';
+
+    for (const rung of ['v480', 'v720']) {
+      const text = await readFile(join(folder, `${rung}.m3u8`), 'utf8');
+      expect(text).toContain('#EXT-X-TARGETDURATION:2\n');
+      const { segments } = parseMediaPlaylist(text);
+      expect(segments).toHaveLength(3);
+      for (const segment of segments) expect(segment.duration).toBeCloseTo(2, 1);
+
+      // The keyframes of the whole file: one at 0, 2 and 4 s (plus the encoder delay), so each segment opens on one.
+      const { stdout } = await execFileAsync(ffprobe, [
+        '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=pts_time,key_frame',
+        '-of', 'csv=p=0', join(folder, `${rung}.mp4`),
+      ]); // prettier-ignore
+      const keyframes = stdout
+        .split('\n')
+        .map((line) => line.trim().split(','))
+        .filter(([key]) => key === '1')
+        .map(([, time]) => Math.round(Number(time) * 100) / 100);
+      // The first frame sits at the encoder delay (a few frames), the rest 2 s apart.
+      expect(keyframes).toHaveLength(3);
+      expect(keyframes[0]).toBeLessThan(0.15);
+      expect(keyframes[1]! - keyframes[0]!).toBeCloseTo(2, 1);
+      expect(keyframes[2]! - keyframes[0]!).toBeCloseTo(4, 1);
+    }
+
+    // The masters' bandwidth comes from the two-second segments of the playlists.
+    const master = await readFile(join(folder, 'master.m3u8'), 'utf8');
+    const bandwidths = [...master.matchAll(/:BANDWIDTH=(\d+),AVERAGE-BANDWIDTH=(\d+)/g)];
+    expect(bandwidths.length).toBeGreaterThan(0);
+    for (const rung of ['v480', 'v720']) {
+      const parsed = parseMediaPlaylist(await readFile(join(folder, `${rung}.m3u8`), 'utf8'));
+      const { peak, average } = bandwidth(parsed);
+      expect(bandwidths.map((match) => [Number(match[1]), Number(match[2])])).toContainEqual([
+        peak,
+        average,
+      ]);
+    }
   }, 180_000);
 
   it('writes no audio with audio: false', async () => {

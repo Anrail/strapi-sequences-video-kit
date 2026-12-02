@@ -76,6 +76,7 @@ describe('signatureOf', () => {
       small: 480,
       audio: false,
       maxFps: 30,
+      segmentSeconds: 2,
     };
 
     expect(signatureOf(poster, { fps: 30 })).toBe(signatureOf(poster, { fps: 25 }));

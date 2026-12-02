@@ -63,6 +63,7 @@ const streamSpec = (): any => ({
       small: 480,
       audio: false,
       maxFps: 30,
+      segmentSeconds: 2,
     },
     { id: 'poster', type: 'poster', maxWidth: 1920, smallWidth: 854, quality: 80 },
   ],
@@ -322,6 +323,28 @@ describe('validateJobSpec', () => {
     ]) {
       expect(errors).toContainEqual(expect.stringContaining(message));
     }
+  });
+
+  it('requires segmentSeconds', () => {
+    const spec = streamSpec();
+    delete spec.outputs[0].segmentSeconds;
+    expect(specErrors(spec)).toContainEqual(
+      expect.stringContaining('outputs[0].segmentSeconds must be a positive even integer')
+    );
+  });
+
+  it.each([0, 3, 2.5, -2, '2'])('rejects segmentSeconds %s', (value) => {
+    const spec = streamSpec();
+    spec.outputs[0].segmentSeconds = value;
+    expect(specErrors(spec)).toContainEqual(
+      expect.stringContaining('outputs[0].segmentSeconds must be a positive even integer')
+    );
+  });
+
+  it.each([2, 4])('accepts segmentSeconds %d', (value) => {
+    const spec = streamSpec();
+    spec.outputs[0].segmentSeconds = value;
+    expect(validateJobSpec(spec)).toMatchObject({ ok: true });
   });
 
   it.each([0, 7])('rejects a ladder of %d rungs', (count) => {

@@ -316,6 +316,7 @@ describe('encodeJob', () => {
             small: 480,
             audio: false,
             maxFps: 30,
+            segmentSeconds: 2,
           },
           { id: 'poster', type: 'poster', maxWidth: 1920, smallWidth: 854, quality: 80 },
         ],

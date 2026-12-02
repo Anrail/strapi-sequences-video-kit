@@ -571,7 +571,15 @@ describe('list', () => {
       outputId: 'hls',
       rev,
       signature: 'x',
-      output: { id: 'hls', type: 'hls', ladder: [], small: 480, audio, maxFps: 30 },
+      output: {
+        id: 'hls',
+        type: 'hls',
+        ladder: [],
+        small: 480,
+        audio,
+        maxFps: 30,
+        segmentSeconds: 2,
+      },
       meta: { fps, rungs },
       retiredAt: retiredAt ?? null,
     });

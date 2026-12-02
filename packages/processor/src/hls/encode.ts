@@ -95,6 +95,7 @@ export const encodeHls = async ({
         audio,
         threads,
         playlist: join(dir, `${base}.m3u8`),
+        segmentSeconds: output.segmentSeconds,
       }),
       totalFrames,
       nice,

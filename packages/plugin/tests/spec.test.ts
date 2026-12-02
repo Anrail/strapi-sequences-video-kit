@@ -2,7 +2,7 @@ import { validateJobSpec } from 'sequences-video-kit-processor/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_SETTINGS, type Settings } from '../server/src/core/settings';
-import { signatureOf } from '../server/src/core/signature';
+import { diffVariants, signatureOf } from '../server/src/core/signature';
 import {
   buildJobSpec,
   desiredOutputs,
@@ -145,6 +145,7 @@ describe('desiredOutputs of a stream', () => {
         small: 480,
         audio: false,
         maxFps: 30,
+        segmentSeconds: 2,
       },
       { id: 'poster', type: 'poster', time: 0, maxWidth: 1920, smallWidth: 854, quality: 80 },
     ]);
@@ -223,6 +224,32 @@ describe('the signature of an hls output', () => {
     const two = { overrides: { ladder: [{ height: 480 }, { height: 720 }] } };
     const swapped = { overrides: { ladder: [{ height: 720 }, { height: 480 }], mode: 'player' } };
     expect(sign({ ...base, ...swapped })).toBe(sign({ ...base, ...two }));
+  });
+});
+
+describe('the segment length of an hls output', () => {
+  it('is two seconds', () => {
+    expect(desiredOutputs({ kind: 'stream' }, makeSettings())[0]).toMatchObject({
+      segmentSeconds: 2,
+    });
+  });
+
+  it('makes a variant recorded without it stale, with segmentSeconds named', () => {
+    const asset: Asset = { kind: 'stream' };
+    const { segmentSeconds: _dropped, ...recorded } = desiredOutputs(
+      asset,
+      makeSettings()
+    )[0] as any;
+    const { stale } = diffVariants(
+      {
+        ...asset,
+        variants: [
+          { outputId: 'hls', signature: signatureOf(recorded, undefined), output: recorded },
+        ],
+      },
+      makeSettings()
+    );
+    expect(stale).toEqual([{ id: 'hls', changed: ['segmentSeconds'] }]);
   });
 });
 

@@ -844,6 +844,7 @@ const HLS: Output = {
   small: 480,
   audio: false,
   maxFps: 30,
+  segmentSeconds: 2,
 };
 
 const playlistOf = (height: number) =>

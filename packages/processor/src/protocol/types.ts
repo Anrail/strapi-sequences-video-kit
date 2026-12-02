@@ -45,6 +45,8 @@ export interface HlsOutput {
   small: number;
   audio: boolean;
   maxFps: number;
+  /** Positive even integer: a segment starts on a keyframe, and the GOP is 2 seconds. */
+  segmentSeconds: number;
 }
 
 export type Output = AfOutput | PosterOutput | Mp4Output | HlsOutput;

@@ -59,6 +59,9 @@ export const POSTER_MAX_WIDTH = 1920;
 export const POSTER_SMALL_WIDTH = 854;
 export const POSTER_QUALITY = 80;
 
+/** The HLS segment length: a multiple of the 2-second GOP, so every segment opens on a keyframe. */
+export const HLS_SEGMENT_SECONDS = 2;
+
 /** The rungs of a stream, ascending: the chosen heights of the ladder, each with its own CRF. */
 const streamRungs = (asset: Asset, settings: Settings): HlsOutput['ladder'] => {
   const chosen = asset.overrides?.ladder;
@@ -129,6 +132,7 @@ export const desiredOutputs = (asset: Asset, settings: Settings): Output[] => {
       small: settings.streamSmallHeight,
       audio: overrides?.audio ?? false,
       maxFps: overrides?.maxFps ?? settings.streamMaxFps,
+      segmentSeconds: HLS_SEGMENT_SECONDS,
     };
     return [hls, poster];
   }

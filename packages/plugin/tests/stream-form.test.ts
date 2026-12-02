@@ -157,6 +157,7 @@ describe('the stream settings as a form', () => {
       small: 480,
       audio: true,
       maxFps: 25,
+      segmentSeconds: 2,
     });
   });
 });

@@ -204,6 +204,7 @@ export const hlsRungArgs = ({
   audio,
   threads,
   playlist,
+  segmentSeconds,
 }: {
   input: string;
   rung: HlsRung;
@@ -212,6 +213,7 @@ export const hlsRungArgs = ({
   audio: boolean;
   threads: number;
   playlist: string;
+  segmentSeconds: number;
 }): string[] => {
   const gop = String(Math.round(2 * fps));
   return [
@@ -247,7 +249,7 @@ export const hlsRungArgs = ({
     '-f',
     'hls',
     '-hls_time',
-    '4',
+    String(segmentSeconds),
     '-hls_playlist_type',
     'vod',
     '-hls_segment_type',

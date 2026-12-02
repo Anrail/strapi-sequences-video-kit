@@ -142,6 +142,9 @@ const OUTPUT_CHECKS: Record<
     if (!isFrameRate(output.maxFps)) {
       errors.push(`${path}.maxFps must be a number greater than 0 and at most 120`);
     }
+    if (!isEvenInt(output.segmentSeconds, 1, Number.MAX_SAFE_INTEGER)) {
+      errors.push(`${path}.segmentSeconds must be a positive even integer`);
+    }
   },
 };
 

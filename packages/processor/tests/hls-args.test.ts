@@ -14,6 +14,7 @@ describe('hlsRungArgs', () => {
         audio: true,
         threads: 2,
         playlist: 'out/v720.m3u8',
+        segmentSeconds: 2,
       })
     ).toEqual([
       '-i', 'in.mp4',
@@ -32,7 +33,7 @@ describe('hlsRungArgs', () => {
       '-threads', '2',
       '-c:a', 'aac', '-b:a', '128k', '-ac', '2',
       '-f', 'hls',
-      '-hls_time', '4',
+      '-hls_time', '2',
       '-hls_playlist_type', 'vod',
       '-hls_segment_type', 'fmp4',
       '-hls_flags', 'single_file',
@@ -41,7 +42,7 @@ describe('hlsRungArgs', () => {
   });
 
   it('sets -r only when the source is faster than maxFps', () => {
-    const base = { input: 'i', rung, audio: false, threads: 0, playlist: 'p' };
+    const base = { input: 'i', rung, audio: false, threads: 0, playlist: 'p', segmentSeconds: 2 };
     const capped = hlsRungArgs({ ...base, fps: 30, sourceFps: 60 });
     expect(capped[capped.indexOf('-r') + 1]).toBe('30');
     expect(hlsRungArgs({ ...base, fps: 30, sourceFps: 30 })).not.toContain('-r');
@@ -49,7 +50,7 @@ describe('hlsRungArgs', () => {
   });
 
   it('uses a GOP of two seconds', () => {
-    const base = { input: 'i', rung, audio: false, threads: 0, playlist: 'p' };
+    const base = { input: 'i', rung, audio: false, threads: 0, playlist: 'p', segmentSeconds: 2 };
     const at30 = hlsRungArgs({ ...base, fps: 30, sourceFps: 30 });
     expect(at30[at30.indexOf('-g') + 1]).toBe('60');
     expect(at30[at30.indexOf('-keyint_min') + 1]).toBe('60');
@@ -67,6 +68,7 @@ describe('hlsRungArgs', () => {
       audio: false,
       threads: 0,
       playlist: 'p',
+      segmentSeconds: 2,
     });
     expect(args).toContain('-an');
     expect(args).not.toContain('-c:a');
