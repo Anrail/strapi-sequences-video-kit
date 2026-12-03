@@ -1,6 +1,7 @@
 {
   "plugin.name": "Sequences & Video",
   "home.tabs": "Asset kinds",
+  "home.all": "All",
   "home.sequences": "Sequences",
   "home.streaming": "Streaming",
   "asset.title": "Asset",
@@ -135,6 +136,7 @@
   "gallery.emptyFilter": "No assets with this status",
   "gallery.emptyHint.sequence": "Add a master video to turn it into a scroll sequence.",
   "gallery.emptyHint.stream": "Add a master video to turn it into a self-hosted HLS stream.",
+  "gallery.emptyHint.all": "Add a master video to turn it into a scroll sequence or a self-hosted HLS stream.",
   "gallery.count": "{count, plural, one {# asset} other {# assets}}",
   "gallery.view": "View",
   "gallery.view.grid": "Cards",
@@ -173,6 +175,8 @@
   "table.rungs": "Rungs",
   "table.audio": "Audio",
   "table.weight": "Weight",
+  "table.framesAudio": "Frames / audio",
+  "table.variantsRungs": "Variants / rungs",
   "dialog.cancel": "Cancel",
   "dialog.close": "Close",
   "create.title.sequence": "New sequence",
@@ -423,5 +427,7 @@
   "settings.invalid.bitrate": "A whole number of at least 1",
   "settings.invalid.ladderCount": "The ladder needs 1 to 6 rungs",
   "settings.invalid.smallHeight": "A whole number of at least 1",
-  "settings.invalid.streamFps": "A number above 0, at most 120"
+  "settings.invalid.streamFps": "A number above 0, at most 120",
+  "kind.sequence": "Sequence",
+  "kind.stream": "Stream"
 }

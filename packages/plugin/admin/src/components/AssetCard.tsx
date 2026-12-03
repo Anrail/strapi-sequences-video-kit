@@ -9,6 +9,7 @@ import { formatBytes, formatDimensions, formatFps, variantLabel } from '../utils
 import { getTranslation } from '../utils/getTranslation';
 import { rungLabel } from '../utils/stream';
 import type { StreamFacts } from '../utils/stream';
+import { KindBadge } from './KindBadge';
 import { ToneBadge } from './ToneBadge';
 
 /** Outputs that have no size of their own. */
@@ -56,8 +57,12 @@ export const AssetCard = ({ asset, stream }: Props) => {
           justifyContent="center"
           background="neutral150"
           color="neutral500"
+          position="relative"
           style={{ aspectRatio: '16 / 9' }}
         >
+          <Box position="absolute" top={3} left={3}>
+            <KindBadge kind={asset.kind} />
+          </Box>
           {(asset.posterUrlSmall ?? asset.posterUrl) ? (
             <img
               src={asset.posterUrlSmall ?? asset.posterUrl ?? undefined}

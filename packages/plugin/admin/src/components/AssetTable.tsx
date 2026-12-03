@@ -22,6 +22,7 @@ import { getTranslation } from '../utils/getTranslation';
 import { rungLabel } from '../utils/stream';
 import type { StreamFacts } from '../utils/stream';
 import { EncodeButton } from './EncodeButton';
+import { KindBadge } from './KindBadge';
 import { ToneBadge } from './ToneBadge';
 
 const COLUMNS = [
@@ -38,11 +39,16 @@ const COLUMNS = [
 const STREAM_COLUMNS = COLUMNS.map(
   (column) => ({ frames: 'audio', variants: 'rungs' })[column] ?? column
 );
+/** Both kinds in one table: each column names what either kind shows in it. */
+const MIXED_COLUMNS = COLUMNS.map(
+  (column) => ({ frames: 'framesAudio', variants: 'variantsRungs' })[column] ?? column
+);
 /** Outputs that have no size of their own. */
 const PLAIN_OUTPUTS = ['poster', 'fallback'];
 
 interface Props {
-  kind: AssetKind;
+  /** Without one, the assets are of both kinds. */
+  kind?: AssetKind;
   assets: AssetRow[];
   /** The rungs and the sound of each stream, by asset id, once they are read. */
   canManage: boolean;
@@ -58,8 +64,7 @@ export const AssetTable = ({ kind, assets, canManage, onResume, onChanged }: Pro
     formatMessage({ id: getTranslation(id) }, values);
   const navigate = useNavigate();
   const decimal = (value: number) => formatNumber(value, { maximumFractionDigits: 1 });
-  const isStream = kind === 'stream';
-  const columns = isStream ? STREAM_COLUMNS : COLUMNS;
+  const columns = !kind ? MIXED_COLUMNS : kind === 'stream' ? STREAM_COLUMNS : COLUMNS;
 
   return (
     <Table colCount={columns.length + 2} rowCount={assets.length + 1}>
@@ -79,6 +84,7 @@ export const AssetTable = ({ kind, assets, canManage, onResume, onChanged }: Pro
       <Tbody>
         {assets.map((asset) => {
           const { job, status } = asset;
+          const isStream = asset.kind === 'stream';
           const stream = asset.stream ?? undefined;
           const sizes = isStream
             ? (stream?.rungs ?? []).map(rungLabel)
@@ -136,6 +142,7 @@ export const AssetTable = ({ kind, assets, canManage, onResume, onChanged }: Pro
                       {asset.title}
                     </Typography>
                   </Link>
+                  {!kind && <KindBadge kind={asset.kind} />}
                   {failed && asset.error && (
                     <Typography variant="pi" textColor="danger600" title={asset.error}>
                       {asset.error}

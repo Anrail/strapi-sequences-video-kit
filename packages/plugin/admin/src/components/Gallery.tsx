@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { Box, Button, EmptyStateLayout, Flex, Loader, Typography } from '@strapi/design-system';
-import { Plus } from '@strapi/icons';
 import { EmptyDocuments } from '@strapi/icons/symbols';
 import { useFetchClient } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
@@ -9,6 +8,7 @@ import { ASSETS_URL, errorMessage } from '../api';
 import type { AssetKind, AssetList, AssetRow } from '../api';
 import { isActive } from '../utils/format';
 import { getTranslation } from '../utils/getTranslation';
+import { AddButton } from './AddButton';
 import { AssetCard } from './AssetCard';
 import { AssetTable } from './AssetTable';
 import { CreateDialog, ResumeDialog } from './CreateDialog';
@@ -24,19 +24,20 @@ export type Filter = (typeof FILTERS)[number];
 export type View = 'grid' | 'list';
 
 interface Props {
-  kind: AssetKind;
+  /** Without one, assets of every kind. */
+  kind?: AssetKind;
   filter: Filter;
   view: View;
   canManage: boolean;
-  /** The page asked for a new asset. */
-  adding: boolean;
-  onAdd: () => void;
+  /** The kind of new asset the page asked for, if any. */
+  adding: AssetKind | null;
+  onAdd: (kind: AssetKind) => void;
   onAddEnd: () => void;
   /** Told how many assets are shown; null while they are read. */
   onCount: (count: number | null) => void;
 }
 
-/** The assets of one kind, as cards or as a table, with the dialogs that add to them. */
+/** The assets of one kind or of all, as cards or as a table, with the dialogs that add to them. */
 export const Gallery = ({
   kind,
   filter,
@@ -78,7 +79,8 @@ export const Gallery = ({
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Kept over a failed request, so that polling outlasts it.
     let polling = false;
-    const query = new URLSearchParams({ kind, pageSize: String(PAGE_SIZE) });
+    const query = new URLSearchParams({ pageSize: String(PAGE_SIZE) });
+    if (kind) query.set('kind', kind);
     if (filter === 'outdated') query.set('outdated', 'true');
     else if (filter !== 'all') query.set('status', filter);
 
@@ -125,14 +127,12 @@ export const Gallery = ({
             icon={<EmptyDocuments width="16rem" />}
             content={
               canManage
-                ? `${t('gallery.empty')}. ${t(`gallery.emptyHint.${kind}`)}`
+                ? `${t('gallery.empty')}. ${t(`gallery.emptyHint.${kind ?? 'all'}`)}`
                 : t('gallery.empty')
             }
             action={
               canManage && (
-                <Button variant="secondary" startIcon={<Plus />} onClick={onAdd}>
-                  {t('gallery.add')}
-                </Button>
+                <AddButton kind={kind} variant="secondary" onAdd={onAdd} />
               )
             }
           />
@@ -181,7 +181,7 @@ export const Gallery = ({
           ))}
         </Box>
       )}
-      {adding && <CreateDialog kind={kind} onClose={closeDialog} />}
+      {adding && <CreateDialog kind={adding} onClose={closeDialog} />}
       {resuming && <ResumeDialog asset={resuming} onClose={closeDialog} />}
     </Flex>
   );

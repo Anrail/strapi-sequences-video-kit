@@ -1,25 +1,29 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
-  Button,
   Flex,
   IconButton,
   SingleSelect,
   SingleSelectOption,
   Tabs,
 } from '@strapi/design-system';
-import { GridFour, List, Plus } from '@strapi/icons';
+import { GridFour, List } from '@strapi/icons';
 import { Layouts, Page, useRBAC } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
 
 import { ACTION_MANAGE } from '../api';
 import type { AssetKind } from '../api';
+import { AddButton } from '../components/AddButton';
 import { FILTERS, Gallery } from '../components/Gallery';
 import type { Filter, View } from '../components/Gallery';
 import { getTranslation } from '../utils/getTranslation';
 
 const PERMISSIONS = [{ action: ACTION_MANAGE, subject: null }];
-const TABS = ['sequences', 'streaming'] as const;
-const KINDS: Record<Tab, AssetKind> = { sequences: 'sequence', streaming: 'stream' };
+const TABS = ['all', 'sequences', 'streaming'] as const;
+const KINDS: Record<Tab, AssetKind | undefined> = {
+  all: undefined,
+  sequences: 'sequence',
+  streaming: 'stream',
+};
 /** Where the browser keeps the chosen view. */
 const VIEW_KEY = 'sequences-video-kit.view';
 
@@ -41,12 +45,16 @@ const HomePage = () => {
   const { allowedActions } = useRBAC(PERMISSIONS);
   const canManage = Boolean(allowedActions.canManage);
 
-  const [tab, setTab] = useState<Tab>('sequences');
+  const [tab, setTab] = useState<Tab>('all');
   const [filter, setFilter] = useState<Filter>('all');
   const [view, setView] = useState<View>(storedView);
-  const [adding, setAdding] = useState(false);
-  /** The assets the gallery shows; null until it has read them. */
+  const [adding, setAdding] = useState<AssetKind | null>(null);
+  /** The assets the gallery last showed; null until it has first read them. */
   const [count, setCount] = useState<number | null>(null);
+  // A tab or filter change reads the assets again: the last count stays meanwhile.
+  const showCount = useCallback((next: number | null) => {
+    if (next !== null) setCount(next);
+  }, []);
 
   const changeView = (next: View) => {
     setView(next);
@@ -57,7 +65,8 @@ const HomePage = () => {
     }
   };
 
-  const subtitle = count === null ? undefined : t('gallery.count', { count });
+  // Always a line, so that the page does not move down once the count is known.
+  const subtitle = count === null ? ' ' : t('gallery.count', { count });
 
   return (
     <>
@@ -68,9 +77,7 @@ const HomePage = () => {
           subtitle={subtitle}
           primaryAction={
             canManage && (
-              <Button startIcon={<Plus />} onClick={() => setAdding(true)}>
-                {t('gallery.add')}
-              </Button>
+              <AddButton kind={KINDS[tab]} onAdd={setAdding} />
             )
           }
         />
@@ -133,9 +140,9 @@ const HomePage = () => {
                   view={view}
                   canManage={canManage}
                   adding={adding}
-                  onAdd={() => setAdding(true)}
-                  onAddEnd={() => setAdding(false)}
-                  onCount={setCount}
+                  onAdd={setAdding}
+                  onAddEnd={() => setAdding(null)}
+                  onCount={showCount}
                 />
               </Tabs.Content>
             ))}
