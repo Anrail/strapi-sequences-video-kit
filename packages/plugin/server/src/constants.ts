@@ -6,6 +6,9 @@ export const ASSET_UID = 'plugin::sequences-video-kit.asset';
 export const JOB_UID = 'plugin::sequences-video-kit.job';
 export const UPLOAD_SESSION_UID = 'plugin::sequences-video-kit.upload-session';
 
+/** The custom fields of D25, named after the kind of asset they take. */
+export const CUSTOM_FIELD_KINDS = ['stream', 'sequence'] as const;
+
 export const ACTION_READ = 'plugin::sequences-video-kit.read';
 export const ACTION_MANAGE = 'plugin::sequences-video-kit.manage';
 export const ACTION_SETTINGS = 'plugin::sequences-video-kit.settings';

@@ -99,6 +99,12 @@ const admin = ({ strapi }: { strapi: Core.Strapi }) => {
     retryJob: (ctx: Context) => onJob(ctx, 'retry'),
 
     cancelJob: (ctx: Context) => onJob(ctx, 'cancel'),
+
+    conversionFields: (ctx: Context) => respond(ctx, async () => service('conversion').fields()),
+
+    /** Media fields into asset fields and back (D25 item 4). */
+    runConversion: (ctx: Context) =>
+      respond(ctx, () => service('conversion').run(ctx.request.body, ctx.state.user)),
   };
 };
 

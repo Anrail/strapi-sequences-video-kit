@@ -3,6 +3,7 @@ import { Layouts, Page, useRBAC } from '@strapi/strapi/admin';
 import { useIntl } from 'react-intl';
 
 import { ACTION_READ, ACTION_SETTINGS } from '../api';
+import { ConvertPanel } from '../components/ConvertPanel';
 import { SettingsForm } from '../components/SettingsForm';
 import { StatusCard } from '../components/StatusCard';
 import { getTranslation } from '../utils/getTranslation';
@@ -33,6 +34,8 @@ const SettingsPage = () => {
             {/* The status needs its own action. */}
             {allowedActions.canRead && <StatusCard />}
             <SettingsForm canEdit={Boolean(allowedActions.canSettings)} />
+            {/* The conversion routes ask for the settings action. */}
+            {allowedActions.canSettings && <ConvertPanel />}
           </Flex>
         </Layouts.Content>
       </Layouts.Root>

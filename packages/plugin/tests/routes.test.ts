@@ -28,6 +28,8 @@ const ADMIN = [
   ['POST', '/slugs/check', 'admin.checkSlug', ACTION_MANAGE],
   ['POST', '/jobs/:id/retry', 'admin.retryJob', ACTION_MANAGE],
   ['POST', '/jobs/:id/cancel', 'admin.cancelJob', ACTION_MANAGE],
+  ['GET', '/conversion/fields', 'admin.conversionFields', ACTION_SETTINGS],
+  ['POST', '/conversion/run', 'admin.runConversion', ACTION_SETTINGS],
 ];
 
 /** Whether the controller barrel has the action a handler names. */

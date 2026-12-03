@@ -126,6 +126,56 @@ absolute URLs. `variants` are ordered by width, then codec:
 published before the small one existed. Use `posterUrlSmall` where you use `master-small.m3u8`
 (below 768 px of viewport). The route needs the action `sequence.findOne`.
 
+## Linking content to an asset
+
+Content stores the asset's **slug**. A plain text field works; the plugin's custom fields store the
+same string and give editors a picker:
+
+1. In the Content-Type Builder, open a content type or a component, add a field, choose the
+   **Custom** tab and pick **Video stream** or **Image sequence**.
+2. In the Content Manager the field lists the assets of its kind (search by title or slug, poster,
+   status, a link to the asset). The list needs the plugin's **Read** permission; without it the
+   stored slug is shown read-only.
+
+The field is a `string` column and the Content API returns the slug unchanged: fetch
+`/streams/:slug` or `/sequences/:slug` with it. A slug with no asset behind it is kept and marked in
+the admin.
+
+**The plugin must stay enabled while any schema uses one of these fields**: Strapi refuses to boot
+when a schema names a custom field that nobody registered.
+
+### Text field to custom field, and back
+
+The Content-Type Builder cannot change the type of a field. Edit the field in the schema file
+instead: `src/api/<api>/content-types/<name>/schema.json` of a content type, or
+`src/components/<category>/<name>.json` of a component. Change only these keys and keep the others
+(`required`, `private`, `pluginOptions`, ...):
+
+```json
+"video": { "type": "string" }
+```
+
+```json
+"video": { "type": "customField", "customField": "plugin::sequences-video-kit.stream" }
+```
+
+(`plugin::sequences-video-kit.sequence` for a sequence.) Both are one `string` column, so no data is
+migrated in either direction. Restart Strapi and rebuild the admin afterwards.
+
+### Media field to asset field, and back
+
+A media field holds a file, not a slug, so the plugin converts it: add the target field in the
+Content-Type Builder, then open Settings > Sequences & Video > **Convert a field** (needs the
+**Edit the settings** permission). **Preview** lists what would change; **Convert** writes every row,
+every locale, draft and published, without publishing or creating drafts.
+
+- Media to stream or sequence: each video becomes the master of an asset (one per file; a file that
+  already is a master of that kind reuses its asset). Encoding starts only if you tick the box.
+- Stream or sequence to media: the media field gets the asset's master file.
+
+Rows whose target already holds a value are skipped. Only single media fields are converted.
+Nothing is deleted: remove the old field yourself once the result is checked.
+
 ## Running jobs on a developer machine (`local-cli`)
 
 In `local-cli` mode the server only queues the jobs. On a machine with the processor, `svk run`

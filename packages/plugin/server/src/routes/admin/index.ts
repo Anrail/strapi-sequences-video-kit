@@ -35,5 +35,7 @@ export default {
     route('POST', '/slugs/check', 'admin.checkSlug', ACTION_MANAGE),
     route('POST', '/jobs/:id/retry', 'admin.retryJob', ACTION_MANAGE),
     route('POST', '/jobs/:id/cancel', 'admin.cancelJob', ACTION_MANAGE),
+    route('GET', '/conversion/fields', 'admin.conversionFields', ACTION_SETTINGS),
+    route('POST', '/conversion/run', 'admin.runConversion', ACTION_SETTINGS),
   ],
 };

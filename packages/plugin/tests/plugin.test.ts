@@ -6,7 +6,16 @@ describe('plugin entry', () => {
   it('exposes the plugin id and the server barrels', () => {
     expect(PLUGIN_ID).toBe('sequences-video-kit');
     expect(Object.keys(plugin).sort()).toEqual(
-      ['bootstrap', 'config', 'contentTypes', 'controllers', 'destroy', 'routes', 'services'].sort()
+      [
+        'bootstrap',
+        'config',
+        'contentTypes',
+        'controllers',
+        'destroy',
+        'register',
+        'routes',
+        'services',
+      ].sort()
     );
   });
 });

@@ -10,6 +10,8 @@ export const BULK_ENCODE_URL = `${ASSETS_URL}/bulk-encode`;
 export const SLUG_GENERATE_URL = `${BASE_URL}/slugs/generate`;
 export const SLUG_CHECK_URL = `${BASE_URL}/slugs/check`;
 export const UPLOADS_URL = `${BASE_URL}/uploads`;
+export const CONVERSION_FIELDS_URL = `${BASE_URL}/conversion/fields`;
+export const CONVERSION_RUN_URL = `${BASE_URL}/conversion/run`;
 export const assetUrl = (id: number) => `${ASSETS_URL}/${id}`;
 export const assetEncodeUrl = (id: number) => `${assetUrl(id)}/encode`;
 export const uploadUrl = (id: number) => `${UPLOADS_URL}/${id}`;
@@ -201,6 +203,37 @@ export interface VariantDiff {
   missing: string[];
   stale: StaleOutput[];
   obsolete: string[];
+}
+
+/** An entry of `GET /conversion/fields`: the media and asset fields of a type or a component. */
+export interface ConvertibleModel {
+  uid: string;
+  displayName: string;
+  kind: 'collectionType' | 'singleType' | 'component';
+  media: string[];
+  stream: string[];
+  sequence: string[];
+}
+
+export type ConversionDirection = 'media-to-asset' | 'asset-to-media';
+
+/** The body of `POST /conversion/run`. */
+export interface ConversionRequest {
+  uid: string;
+  from: string;
+  to: string;
+  direction: ConversionDirection;
+  encode?: boolean;
+  dryRun: boolean;
+}
+
+export interface ConversionResult {
+  rows: number;
+  changed: number;
+  created: number;
+  reused: number;
+  skipped: { id: number; reason: string }[];
+  items: { id: number; locale?: string; from: string; to: string }[];
 }
 
 /** `GET /assets/:id`. */
