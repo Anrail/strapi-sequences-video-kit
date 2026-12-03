@@ -3,7 +3,8 @@
 A Strapi 5 plugin that turns an uploaded master video into a scroll sequence (ActiveFrame): chunked
 resumable upload in the admin, encoding with ffmpeg on your server, files stored by the project's
 upload provider, and a content API that a frontend reads by slug.
-Streaming (HLS) publishing and its content API are in; the admin has no Streaming tab yet.
+It also encodes self-hosted adaptive HLS streams. Front code (player, sequence engine and Nuxt
+examples) is in [`front/`](front/README.md).
 
 ## Requirements
 
@@ -57,15 +58,17 @@ The poster is a WebP, 1920 px wide at most (`posterUrl`), with a 854 px one (`po
 sequence, or a stream that has no published ladder yet. The route needs the action `stream.findOne`
 (Settings > Users & Permissions > Roles > Public, or a token).
 
-Playing it on the front:
+Playing it on the front: for Nuxt, copy the ready components from [`front/`](front/README.md)
+(a coding agent can follow [`front/CLAUDE.md`](front/CLAUDE.md)). For any other front:
 
 - Copy `front/stream-player.ts` (it ships in the npm package) into the front; it weighs about 2 kB
-  gzip. Copy it, do not import it, and note the plugin commit in the copy's header. It reads only
+  gzip. Copy it, do not import it, and note the plugin version in the copy's header. It reads only
   the format this plugin writes (one fMP4 file per rung, byte ranges) and appends the bytes to
   Media Source Extensions as they arrive.
-- Safari plays HLS natively: `video.src = master`
-  (`video.canPlayType('application/vnd.apple.mpegurl')`). Elsewhere, when `canPlayWithMse()`,
-  `const player = attachStream(video, masterUrl, { bufferAhead })`; without MSE, show the poster.
+- When `canPlayWithMse()`, `const player = attachStream(video, masterUrl, { bufferAhead })`.
+  Only without MSE (iPhone Safari) play natively, `video.src = master`, if
+  `video.canPlayType('application/vnd.apple.mpegurl')` answers; else show the poster. Check MSE
+  first: newer Chrome answers `canPlayType` too, but its built-in HLS does not play these streams.
   The master and the first media playlist are fetched at once; nothing else before `start()`.
 - A background (`muted loop playsinline`, no controls) calls `player.start()` when it is in view,
   with `bufferAhead: 2` (one 2-second segment ahead). A player (controls, `preload="none"`) calls

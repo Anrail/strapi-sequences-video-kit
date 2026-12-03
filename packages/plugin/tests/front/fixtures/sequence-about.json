@@ -1,0 +1,50 @@
+{
+  "slug": "about",
+  "title": "About",
+  "fps": 30,
+  "totalFrames": 239,
+  "duration": 7.92,
+  "width": 3840,
+  "height": 2160,
+  "posterUrl": "https://cdn.example/17/18/20/poster_0d0a718380.webp",
+  "posterUrlSmall": "https://cdn.example/17/18/20/poster_small_f6c5ee2f2c.webp",
+  "fallbackUrl": "https://cdn.example/17/18/20/fallback_1396db42cb.mp4",
+  "variants": [
+    {
+      "id": "720-h264",
+      "width": 720,
+      "height": 406,
+      "codec": "h264",
+      "codecString": "avc1.640028",
+      "bytes": 1257363,
+      "manifestUrl": "https://cdn.example/17/18/20/63/manifest_2e7aeea552.json"
+    },
+    {
+      "id": "1280-h264",
+      "width": 1280,
+      "height": 720,
+      "codec": "h264",
+      "codecString": "avc1.640028",
+      "bytes": 1649296,
+      "manifestUrl": "https://cdn.example/17/18/20/32/manifest_0bff8ace7b.json"
+    },
+    {
+      "id": "1920-h264",
+      "width": 1920,
+      "height": 1080,
+      "codec": "h264",
+      "codecString": "avc1.640028",
+      "bytes": 2990807,
+      "manifestUrl": "https://cdn.example/17/18/20/35/manifest_94286ea1c0.json"
+    },
+    {
+      "id": "1920-h265",
+      "width": 1920,
+      "height": 1080,
+      "codec": "h265",
+      "codecString": "hvc1.1.6.L120.90",
+      "bytes": 1249037,
+      "manifestUrl": "https://cdn.example/17/18/20/34/manifest_b958b7f93d.json"
+    }
+  ]
+}

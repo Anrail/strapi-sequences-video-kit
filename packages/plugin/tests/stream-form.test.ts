@@ -240,10 +240,12 @@ describe('the stream of an asset', () => {
     expect(levelLabel({ height: 480, bitrate: 1234000 })).toBe('480p · 1.2 Mbit/s');
   });
 
-  it('plays HLS natively only where the browser says it can', () => {
-    expect(hlsEngine('')).toBe('hls.js');
-    expect(hlsEngine('maybe')).toBe('native');
-    expect(hlsEngine('probably')).toBe('native');
+  it('prefers hls.js over native HLS wherever MSE exists', () => {
+    expect(hlsEngine(true, '')).toBe('hls.js');
+    expect(hlsEngine(true, 'maybe')).toBe('hls.js'); // Chrome with built-in HLS
+    expect(hlsEngine(false, 'maybe')).toBe('native'); // iPhone Safari
+    expect(hlsEngine(false, 'probably')).toBe('native');
+    expect(hlsEngine(false, '')).toBe('hls.js'); // reports "unsupported"
   });
 
   it('takes the newest live hls variant as the source', () => {

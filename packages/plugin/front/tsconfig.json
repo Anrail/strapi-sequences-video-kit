@@ -8,5 +8,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["./stream-player.ts"]
+  "include": ["./stream-player.ts", "./types.ts", "./sequence/**/*.ts"]
 }

@@ -1,8 +1,8 @@
 # sequences-video-kit-processor
 
 The encoder of `strapi-sequences-video-kit`: turns a master video into an ActiveFrame scroll
-sequence (chunks and a manifest), a poster and a fallback MP4. It has no Strapi dependency. HLS
-outputs are not supported by this version.
+sequence (chunks and a manifest), a poster and a fallback MP4, and a stream into an HLS ladder. It
+has no Strapi dependency.
 
 ## Requirements
 

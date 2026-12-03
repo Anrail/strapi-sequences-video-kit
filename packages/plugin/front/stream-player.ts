@@ -6,7 +6,8 @@
 // file addressed by byte ranges (EXT-X-MAP + EXT-X-BYTERANGE), and a master listing the rungs.
 // It replaces hls.js for these streams (D19 Task 4.10): no generic engine to download before the
 // manifests, and the bytes of a range are appended to Media Source Extensions as they arrive, so the
-// first frame does not wait for the whole first segment. Safari plays the master natively instead.
+// first frame does not wait for the whole first segment. Where MSE is missing (iPhone Safari), the
+// front plays the master natively instead.
 
 export interface Rung {
   uri: string;
@@ -100,7 +101,7 @@ export interface StreamPlayer {
   destroy(): void;
 }
 
-/** Whether this browser can use the MSE path for these codecs (native HLS is checked first). */
+/** Whether this browser can use the MSE path for these codecs; check it before native HLS. */
 export const canPlayWithMse = (codecs = 'avc1.64001e') =>
   typeof MediaSource !== 'undefined' &&
   MediaSource.isTypeSupported(`video/mp4; codecs="${codecs}"`);

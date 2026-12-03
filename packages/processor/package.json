@@ -10,6 +10,15 @@
     "scroll-sequence"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Anrail/strapi-sequences-video-kit.git",
+    "directory": "packages/processor"
+  },
+  "homepage": "https://github.com/Anrail/strapi-sequences-video-kit#readme",
+  "bugs": {
+    "url": "https://github.com/Anrail/strapi-sequences-video-kit/issues"
+  },
   "author": "Anrail <medius.prod@gmail.com>",
   "type": "commonjs",
   "main": "./dist/index.js",

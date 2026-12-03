@@ -28,11 +28,11 @@ format) stored by the project's upload provider. Encoding runs on your own serve
 
 ## Not in this version
 
-- **Streaming (HLS):** the tab is a placeholder, and the processor does not encode `hls` outputs.
 - The `remote` processor mode (a worker that polls the server) comes later; `server` and
   `local-cli` work.
 - The 2560 preset is off by default until it is checked on devices.
-- No Mux or other video service, no private buckets or signed URLs, no frontend player.
+- No Mux or other video service, no private buckets or signed URLs. Front code is example code to
+  copy ([`front/`](packages/plugin/front/README.md)), not a package.
 
 ## Requirements
 
@@ -242,7 +242,8 @@ the slug is unknown, is not a sequence or has no live variant.
 Link content to an asset by storing its **slug in a plain text field**, never a relation or custom
 field: Strapi does not boot when a content type references a disabled plugin.
 
-The frontend's `VideoScroller` must accept a slug, fetch this response and pick a variant by codec
+[`front/`](packages/plugin/front/README.md) has a frame engine and Nuxt components that do this. A
+front with its own `VideoScroller` must accept a slug, fetch this response and pick a variant by codec
 and canvas width. Its `removeStaleChunks()` must keep an index of chunk URLs per cache key (slug
 and variant id) instead of clearing the chunk directory, because with the local provider all files
 share `/uploads/` and each scene would wipe the others.

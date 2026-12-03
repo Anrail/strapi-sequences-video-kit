@@ -49,7 +49,11 @@ export const StreamPreview = ({ source, posterUrl, width, height }: Props) => {
   const [failure, setFailure] = useState<string | null>(null);
 
   const engine = useMemo(
-    () => hlsEngine(document.createElement('video').canPlayType(HLS_MIME)),
+    () =>
+      hlsEngine(
+        typeof MediaSource !== 'undefined',
+        document.createElement('video').canPlayType(HLS_MIME)
+      ),
     []
   );
   const url = small && source.smallUrl ? source.smallUrl : source.hlsUrl;

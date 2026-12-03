@@ -41,10 +41,12 @@ export const levelLabel = ({ height, bitrate }: StreamLevel): string =>
   `${rungLabel(height)} · ${formatBitrate(bitrate)}`;
 
 /**
- * Native HLS where `video.canPlayType('application/vnd.apple.mpegurl')` answers `maybe` or
- * `probably` (Safari), hls.js where it answers nothing.
+ * hls.js wherever Media Source Extensions exist; native HLS only without them, where
+ * `video.canPlayType('application/vnd.apple.mpegurl')` answers (iPhone Safari). Newer Chrome
+ * answers canPlayType too, but its built-in player does not play byte-range fMP4 (D28).
  */
-export const hlsEngine = (canPlayType: string): HlsEngine => (canPlayType ? 'native' : 'hls.js');
+export const hlsEngine = (hasMse: boolean, canPlayType: string): HlsEngine =>
+  !hasMse && canPlayType ? 'native' : 'hls.js';
 
 const rungsOf = (variant: Variant): number[] => {
   const rungs = variant.meta?.rungs;
